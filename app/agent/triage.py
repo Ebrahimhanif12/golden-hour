@@ -3,18 +3,23 @@ import json
 from typing import Any
 
 from app.agent import store
+from app.agent.freezer import HOLDING
 from app.agent.schemas import LINK_PROMPT, TRIAGE_PROMPT, LinkedCase, Triage
 from app.agent.store import db
+from app.city_client import CityClient, RunRef
 from app.config import settings
 from app.llm import Llm
 from app.models import Case, Message
 
 
-async def triage(message: Message, llm: Llm) -> Triage:
+async def triage(message: Message, run: RunRef, city: CityClient, llm: Llm) -> Triage:
+    accounts = [await city.get_account(run, a) for a in message.customer["accounts"]]
+    frozen = [a["account_id"] for a in accounts if any(f["status"] in HOLDING for f in a.get("freezes", []))]
     facts = {
         "written_to_bank": message.bank_id,
         "writer": message.customer["name"],
         "writers_own_accounts": message.customer["accounts"],
+        "writers_accounts_with_frozen_money": frozen,
         "transfer_attached_by_the_writer": message.transfer_ref,
         "<claims>": {"text": message.text, "files": message.file_text},
         "</claims>": "",

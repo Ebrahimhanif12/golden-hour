@@ -28,7 +28,8 @@ TRIAGE_PROMPT = f"""You sort messages that bank customers in Bangladesh send for
 intent:
 - THEFT_REPORT: money is said to be lost, stolen, taken by a trick or wrongly sent, or the writer wants a payment
   stopped, frozen or returned. Use it for a dispute over goods too: the investigation decides what it really is.
-- RELEASE_REQUEST: the writer wants frozen or blocked money set free.
+- RELEASE_REQUEST: the writer wants frozen or blocked money set free. If the writer's account has frozen money and they
+  complain that they can't withdraw, pay or use it, that is a RELEASE_REQUEST, even if they don't mention a freeze.
 - QUESTION: an ordinary question, or a request for information about an account, also when a vague worry comes with it
   but no specific loss is reported.
 - SPAM: advertising or nonsense. OTHER: anything else, such as thanks.

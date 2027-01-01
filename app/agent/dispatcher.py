@@ -86,17 +86,17 @@ class Agent:
         if message.attachments and message.file_text is None:
             message.file_text = await read_files(message.attachments, run, self._city, self._llm)
             await db(store.update_message, message.id, file_text=message.file_text)
-        read = await self._triage(message)
+        read = await self._triage(run, message)
         if read.intent in CASE_KINDS:
             await self._put_in_case(run, message, read)
         else:
             await self._answer(run, message, read)
         await db(store.update_message, message.id, handled=True)
 
-    async def _triage(self, message: Message) -> Triage:
+    async def _triage(self, run: RunRef, message: Message) -> Triage:
         if message.triage:
             return Triage.model_validate(message.triage)
-        read = await self._insist(lambda: triage(message, self._llm), message)
+        read = await self._insist(lambda: triage(message, run, self._city, self._llm), message)
         message.triage = read.model_dump()
         await db(store.update_message, message.id, triage=message.triage, intent=read.intent)
         await db(

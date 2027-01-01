@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Case | Golden Hour</title>
+  <link rel="icon" href="data:,">
+  <script src="js/theme.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js"></script>
+  <script defer src="js/api.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/money-map.js"></script>
+  <script defer src="js/case.js"></script>
+  <!-- Alpine must be the last script: it starts as soon as it loads. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js"></script>
+</head>
+<body x-data="casePage" x-cloak>
+  <top-bar></top-bar>
+
+  <main class="mx-auto max-w-7xl px-4 py-5 sm:px-6">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <a class="link" :href="homeUrl">Back to cases</a>
+      <refresh-note of="record"></refresh-note>
+    </div>
+
+    <div class="panel" x-show="!record.loaded"><load-state of="record"></load-state></div>
+
+    <div x-show="record.loaded" class="space-y-6">
+
+      <header class="panel p-5">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-semibold text-muted" x-text="item.case_id"></span>
+          <span :class="item.status === 'open' ? 'badge bg-action-tint text-action-dark' : 'badge-plain'" x-text="humanize(item.status)"></span>
+          <span class="badge-urgent" x-show="item.urgent">URGENT</span>
+          <span class="badge-unsure" x-show="item.unsure">UNSURE</span>
+        </div>
+        <h1 class="mt-1 text-2xl font-semibold sm:text-3xl" x-text="item.title"></h1>
+        <p class="mt-1 text-lg" x-text="humanize(item.outcome) || 'Not decided yet'"></p>
+
+        <dl class="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-line pt-4 sm:grid-cols-3 lg:grid-cols-5">
+          <div><dt class="text-sm text-muted">Amount</dt><dd class="text-xl font-semibold" x-text="formatMoney(item.amount)"></dd></div>
+          <div><dt class="text-sm text-muted">Frozen</dt><dd class="text-xl font-semibold" :class="frozenTotal && 'text-frozen'" x-text="formatMoney(frozenTotal)"></dd></div>
+          <div><dt class="text-sm text-muted">LLM cost</dt><dd class="text-xl font-semibold" x-text="formatUsd(item.cost_usd)"></dd></div>
+          <div><dt class="text-sm text-muted">Banks</dt><dd class="font-medium" x-text="(item.banks ?? []).map(bankName).join(', ')"></dd></div>
+          <div><dt class="text-sm text-muted">Run</dt><dd class="font-medium" x-text="item.run_id"></dd></div>
+        </dl>
+
+        <p class="mt-4 rounded-md bg-action-tint px-3 py-2 text-sm" x-show="item.linked_case_ids?.length">
+          <span class="font-medium">Money went to the same account in:</span>
+          <template x-for="id in item.linked_case_ids ?? []" :key="id">
+            <a class="link ml-2" :href="caseUrl(id)" x-text="id"></a>
+          </template>
+        </p>
+      </header>
+
+      <section class="panel p-5">
+        <div class="mb-3 flex flex-wrap items-baseline justify-between gap-x-6">
+          <h2 class="panel-title">Where the money went</h2>
+          <p class="text-sm text-muted" x-show="item.money_trail?.length">
+            <span class="font-semibold text-frozen">Green</span> is frozen. A thicker arrow is a larger amount.
+          </p>
+        </div>
+        <p class="text-muted" x-show="!item.money_trail?.length">No transfers are recorded for this case.</p>
+        <div x-show="item.money_trail?.length">
+          <div class="overflow-x-auto pb-2" x-ref="map" tabindex="0" aria-label="Money map, scroll sideways on small screens"></div>
+          <details class="mt-2 text-sm">
+            <summary class="link cursor-pointer">Show the transfers as a table</summary>
+            <div class="mt-2 overflow-x-auto">
+              <table class="data-table">
+                <thead><tr><th>Time</th><th>Transfer</th><th>From</th><th>To</th><th class="text-right">Amount</th><th class="text-right">Frozen</th></tr></thead>
+                <tbody>
+                  <template x-for="row in item.money_trail ?? []" :key="row.tx">
+                    <tr>
+                      <td class="whitespace-nowrap text-muted" x-text="formatTime(row.at)"></td>
+                      <td class="whitespace-nowrap" x-text="row.tx"></td>
+                      <td class="whitespace-nowrap" x-text="(row.from_account ?? 'Hidden account') + ', ' + bankName(row.from_bank)"></td>
+                      <td class="whitespace-nowrap" x-text="(row.to_account ?? 'Hidden account') + ', ' + bankName(row.to_bank)"></td>
+                      <td class="text-right whitespace-nowrap" x-text="formatMoney(row.amount)"></td>
+                      <td class="text-right whitespace-nowrap" :class="Number(row.frozen_amount) && 'font-semibold text-frozen'" x-text="formatMoney(row.frozen_amount ?? 0)"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <div class="grid items-start gap-6 lg:grid-cols-3">
+        <section class="panel p-5 lg:col-span-2">
+          <div class="mb-4 flex flex-wrap items-baseline justify-between gap-x-6">
+            <h2 class="panel-title">What the system did, step by step</h2>
+            <p class="text-sm text-muted" x-show="unsureSteps.length"
+              x-text="'Unsure in ' + unsureSteps.length + ' of ' + item.steps?.length + ' steps'"></p>
+          </div>
+          <p class="text-muted" x-show="!item.steps?.length">No steps yet. They appear here while the system works.</p>
+
+          <ol>
+            <template x-for="(step, index) in item.steps ?? []" :key="step.id">
+              <li class="relative border-l-2 border-line pb-7 pl-6 last:border-transparent last:pb-0">
+                <span class="absolute top-1 -left-[9px] size-4 rounded-full border-2 border-white"
+                  :class="step.uncertainty ? 'bg-unsure' : 'bg-action'"></span>
+
+                <p class="text-sm text-muted">
+                  <span x-text="formatTime(step.time)"></span>
+                  <span class="ml-2 font-medium text-ink" x-text="humanize(step.kind)"></span>
+                </p>
+                <h3 class="mt-0.5 text-base font-semibold" x-text="step.summary"></h3>
+
+                <dl class="mt-2 grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[6rem_1fr]">
+                  <dt class="text-muted" x-show="step.result">Result</dt>
+                  <dd x-show="step.result"><span class="!whitespace-normal !text-sm" :class="toneClass(step.result)" x-text="step.result"></span></dd>
+                  <dt class="text-muted" x-show="step.reason">Reason</dt>
+                  <dd class="max-w-prose" x-show="step.reason" x-text="step.reason"></dd>
+                  <dt class="text-muted" x-show="step.documents?.length">Documents</dt>
+                  <dd class="flex flex-wrap gap-1.5" x-show="step.documents?.length">
+                    <template x-for="id in step.documents ?? []" :key="id"><span class="badge bg-action-tint text-action-dark" x-text="id"></span></template>
+                  </dd>
+                  <dt class="text-muted" x-show="step.evidence?.length">Evidence</dt>
+                  <dd class="flex flex-wrap gap-1.5" x-show="step.evidence?.length">
+                    <template x-for="id in step.evidence ?? []" :key="id"><span class="badge-plain" x-text="id"></span></template>
+                  </dd>
+                </dl>
+
+                <p class="mt-3 max-w-prose rounded-md border border-unsure bg-unsure-tint px-3 py-2 text-sm text-unsure-ink" x-show="step.uncertainty">
+                  <span class="font-semibold">Unsure:</span> <span x-text="step.uncertainty"></span>
+                </p>
+
+                <template x-for="(entry, number) in correctionsOf(step)" :key="number">
+                  <p class="mt-3 max-w-prose rounded-md bg-urgent-tint px-3 py-2 text-sm">
+                    <span class="font-semibold text-urgent" x-text="'Marked as wrong by ' + entry.officer + ':'"></span>
+                    <span x-text="entry.note"></span>
+                  </p>
+                </template>
+
+                <div class="mt-2" x-show="canCorrect">
+                  <button type="button" class="link text-sm" x-show="correction.stepId !== step.id" @click="openCorrection(step)">Mark this decision as wrong</button>
+                  <template x-if="correction.stepId === step.id">
+                    <form class="max-w-prose rounded-md border border-line bg-page p-3" @submit.prevent="saveCorrection">
+                      <label class="field-label" :for="'note-' + index">Why is this wrong? The system uses your answer in later, similar cases.</label>
+                      <textarea class="field" rows="3" :id="'note-' + index" x-model="correction.note" x-init="$el.focus()" required></textarea>
+                      <div class="mt-2 flex gap-2">
+                        <button class="btn-primary" :disabled="saving || !correction.note.trim()">Save correction</button>
+                        <button type="button" class="btn-quiet" @click="closeCorrection">Cancel</button>
+                      </div>
+                    </form>
+                  </template>
+                </div>
+              </li>
+            </template>
+          </ol>
+        </section>
+
+        <aside class="space-y-6">
+          <section class="panel p-5">
+            <h2 class="panel-title">Message to the caller</h2>
+            <p class="mt-2 whitespace-pre-line" x-show="item.caller_message" x-text="item.caller_message"></p>
+            <p class="mt-2 text-muted" x-show="!item.caller_message">Not sent yet.</p>
+          </section>
+          <section class="panel p-5">
+            <h2 class="panel-title">Report to the bank</h2>
+            <p class="mt-2 whitespace-pre-line" x-show="item.bank_report" x-text="item.bank_report"></p>
+            <p class="mt-2 text-muted" x-show="!item.bank_report">Written when the case closes.</p>
+          </section>
+          <section class="panel p-5">
+            <h2 class="panel-title">Officer corrections</h2>
+            <p class="mt-2 text-muted" x-show="!item.corrections?.length">No decision is marked as wrong.</p>
+            <ul class="mt-2 space-y-3">
+              <template x-for="(entry, number) in item.corrections ?? []" :key="number">
+                <li>
+                  <p x-text="entry.note"></p>
+                  <p class="text-sm text-muted" x-text="entry.officer + ', ' + formatTime(entry.time)"></p>
+                </li>
+              </template>
+            </ul>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

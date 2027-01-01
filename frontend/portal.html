@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bank portal | Golden Hour</title>
+  <link rel="icon" href="data:,">
+  <script src="js/theme.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js"></script>
+  <script defer src="js/api.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/portal.js"></script>
+  <!-- Alpine must be the last script: it starts as soon as it loads. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js"></script>
+</head>
+<body x-data="portalPage" x-cloak>
+  <top-bar></top-bar>
+  <nav class="border-b border-line bg-white" aria-label="Sections">
+    <div class="mx-auto flex max-w-7xl gap-6 overflow-x-auto px-4 sm:px-6">
+      <template x-for="item in tabs" :key="item.id">
+        <button type="button" class="tab" :class="tab === item.id && 'tab-active'"
+          :aria-current="tab === item.id ? 'page' : false" @click="openTab(item.id)">
+          <span x-text="item.label"></span>
+        </button>
+      </template>
+    </div>
+  </nav>
+
+  <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+
+    <section x-show="tab === 'cases'">
+      <h1 class="mb-4 text-2xl font-semibold" x-text="'Cases that involve ' + bankName"></h1>
+      <case-table></case-table>
+    </section>
+
+    <section x-show="tab === 'freezes'">
+      <div class="mb-4 flex flex-wrap items-end justify-between gap-2">
+        <h1 class="text-2xl font-semibold" x-text="'Freezes at ' + bankName"></h1>
+        <refresh-note of="freezes"></refresh-note>
+      </div>
+      <div class="panel overflow-x-auto">
+        <load-state of="freezes"></load-state>
+        <p class="empty" x-show="freezes.loaded && !freezes.data.length">No freezes yet. Every freeze request to your bank appears here.</p>
+        <table class="data-table" x-show="freezes.data.length">
+          <thead>
+            <tr>
+              <th>Freeze</th><th>Account</th><th class="text-right">Amount</th><th>Kind</th>
+              <th>Status</th><th>Allowed by document</th><th>Case</th><th>Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="item in sortedFreezes" :key="item.freeze_id">
+              <tr>
+                <td class="whitespace-nowrap font-medium" x-text="item.freeze_id"></td>
+                <td class="whitespace-nowrap" x-text="item.account_id"></td>
+                <td class="text-right font-medium whitespace-nowrap" x-text="formatMoney(item.amount)"></td>
+                <td x-text="humanize(item.kind)"></td>
+                <td><span :class="toneClass(humanize(item.status))" x-text="humanize(item.status)"></span></td>
+                <td class="whitespace-nowrap" x-text="item.document_id ?? 'None'"></td>
+                <td><a class="link whitespace-nowrap" :href="caseUrl(item.case_id)" x-text="item.case_id"></a></td>
+                <td class="whitespace-nowrap text-muted" x-text="formatTime(item.created_at)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section x-show="tab === 'notices'" class="max-w-3xl">
+      <div class="mb-4">
+        <h1 class="text-2xl font-semibold" x-text="'Notices of ' + bankName"></h1>
+        <p class="text-muted">The AI uses these when it answers customers, such as new opening hours. A notice can never allow a freeze.</p>
+      </div>
+
+      <form class="panel mb-5 p-4" @submit.prevent="addNotice">
+        <label class="field-label" for="new-notice">New notice</label>
+        <textarea id="new-notice" class="field" rows="2" x-model="newNotice" placeholder="On Thursday our branches close at 2 PM." required></textarea>
+        <button class="btn-primary mt-2" :disabled="saving || !newNotice.trim()">Add notice</button>
+      </form>
+
+      <refresh-note of="notices" class="mb-2 block"></refresh-note>
+      <div class="panel">
+        <load-state of="notices"></load-state>
+        <p class="empty" x-show="notices.loaded && !notices.data.length">No notices yet. Add the first one above.</p>
+        <ul class="divide-y divide-line">
+          <template x-for="notice in notices.data" :key="notice.id">
+            <li class="p-4">
+              <div x-show="editing.id !== notice.id">
+                <p class="text-base whitespace-pre-line" x-text="notice.text"></p>
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                  <p class="mr-auto text-sm text-muted" x-text="'Changed ' + formatTime(notice.updated_at)"></p>
+                  <template x-if="removingId !== notice.id">
+                    <div class="flex gap-2">
+                      <button type="button" class="btn-quiet" @click="startEditing(notice)">Replace</button>
+                      <button type="button" class="btn-danger" @click="removingId = notice.id">Remove</button>
+                    </div>
+                  </template>
+                  <template x-if="removingId === notice.id">
+                    <div class="flex items-center gap-2">
+                      <span class="text-sm font-medium">Remove this notice?</span>
+                      <button type="button" class="btn-danger" :disabled="saving" @click="removeNotice(notice.id)">Remove</button>
+                      <button type="button" class="btn-quiet" @click="removingId = null">Keep</button>
+                    </div>
+                  </template>
+                </div>
+              </div>
+              <form x-show="editing.id === notice.id" @submit.prevent="replaceNotice">
+                <textarea class="field" rows="3" x-model="editing.text" aria-label="New text of the notice"></textarea>
+                <div class="mt-2 flex gap-2">
+                  <button class="btn-primary" :disabled="saving || !editing.text.trim()">Replace notice</button>
+                  <button type="button" class="btn-quiet" @click="stopEditing">Cancel</button>
+                </div>
+              </form>
+            </li>
+          </template>
+        </ul>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

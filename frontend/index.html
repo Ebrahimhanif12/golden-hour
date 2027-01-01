@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in | Golden Hour</title>
+  <link rel="icon" href="data:,">
+  <script src="js/theme.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js"></script>
+  <script defer src="js/api.js"></script>
+  <script defer src="js/login.js"></script>
+  <!-- Alpine must be the last script: it starts as soon as it loads. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js"></script>
+</head>
+<body x-data="loginPage" x-cloak>
+  <div class="grid min-h-screen lg:grid-cols-2">
+
+    <section class="flex flex-col justify-between gap-10 bg-navy px-6 py-8 text-white sm:px-12 lg:py-14">
+      <p class="text-xl font-bold">Golden Hour</p>
+      <div class="max-w-lg">
+        <h1 class="text-3xl leading-tight font-semibold sm:text-4xl">Stop stolen money before it becomes cash</h1>
+        <p class="mt-4 text-lg text-white/80">
+          The system follows the money across five banks and asks the right one to freeze it.
+          Here you see every step it took, and why.
+        </p>
+      </div>
+      <!-- One account, several paths, one of them caught: the idea of the money map. -->
+      <svg class="hidden w-full max-w-lg lg:block" viewBox="0 0 480 170" fill="none" aria-hidden="true">
+        <g stroke="white" stroke-opacity=".35" stroke-width="2">
+          <path d="M84 85 C150 85 150 30 216 30"/>
+          <path d="M84 85 C150 85 150 140 216 140" stroke-width="3"/>
+          <path d="M276 30 C336 30 336 85 396 85"/>
+        </g>
+        <path d="M84 85 H216" stroke="#3ecf97" stroke-width="5"/>
+        <g fill="#14264a" stroke="white" stroke-opacity=".6" stroke-width="2">
+          <rect x="24" y="68" width="60" height="34" rx="6"/>
+          <rect x="216" y="13" width="60" height="34" rx="6"/>
+          <rect x="216" y="123" width="60" height="34" rx="6"/>
+          <rect x="396" y="68" width="60" height="34" rx="6"/>
+        </g>
+        <rect x="216" y="68" width="60" height="34" rx="6" fill="#0f7a55" stroke="#3ecf97" stroke-width="2"/>
+      </svg>
+    </section>
+
+    <main class="flex items-center justify-center bg-white px-6 py-10 sm:px-12">
+      <div class="w-full max-w-md">
+
+        <form x-show="view === 'login'" @submit.prevent="submitLogin" class="space-y-4">
+          <h2 class="text-2xl font-semibold">Sign in</h2>
+          <div>
+            <label class="field-label" for="login-email">Email</label>
+            <input id="login-email" type="email" class="field" x-model.trim="login.email" autocomplete="username" required>
+          </div>
+          <div>
+            <label class="field-label" for="login-password">Password</label>
+            <input id="login-password" type="password" class="field" x-model="login.password" autocomplete="current-password" required>
+          </div>
+          <p class="rounded-md bg-urgent-tint px-3 py-2 text-sm font-medium text-urgent" role="alert" x-show="error" x-text="error"></p>
+          <button class="btn-primary w-full !py-2.5 !text-base" :disabled="busy" x-text="busy ? 'Signing in…' : 'Sign in'"></button>
+          <p class="text-sm text-muted">
+            New fraud officer?
+            <button type="button" class="link" @click="show('signup')">Ask for an account</button>
+          </p>
+
+          <div class="rounded-md bg-unsure-tint p-3 text-sm text-unsure-ink" x-show="MOCK_MODE">
+            <p class="font-semibold">Mock mode: pick a test login</p>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <template x-for="user in MOCK_LOGINS" :key="user.email">
+                <button type="button" class="btn-quiet" @click="fillMockLogin(user.email)" x-text="user.label"></button>
+              </template>
+            </div>
+          </div>
+        </form>
+
+        <form x-show="view === 'signup'" @submit.prevent="submitSignup" class="space-y-4">
+          <h2 class="text-2xl font-semibold">Ask for an officer account</h2>
+          <div>
+            <label class="field-label" for="signup-name">Name</label>
+            <input id="signup-name" class="field" x-model.trim="signup.name" autocomplete="name" required>
+          </div>
+          <div>
+            <label class="field-label" for="signup-bank">Bank</label>
+            <select id="signup-bank" class="field" x-model="signup.bank_id" required>
+              <option value="">Choose your bank</option>
+              <option value="BCB">Byte City Bank</option>
+              <option value="DOEL">Doel Wallet</option>
+              <option value="NEON">Neon Bank</option>
+              <option value="OHB">Old Harbour Bank</option>
+              <option value="SKY">Skyline Bank</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="signup-email">Work email</label>
+            <input id="signup-email" type="email" class="field" x-model.trim="signup.email" autocomplete="username" required>
+          </div>
+          <div>
+            <label class="field-label" for="signup-password">Password (at least 8 characters)</label>
+            <input id="signup-password" type="password" class="field" x-model="signup.password" autocomplete="new-password" minlength="8" required>
+          </div>
+          <p class="rounded-md bg-urgent-tint px-3 py-2 text-sm font-medium text-urgent" role="alert" x-show="error" x-text="error"></p>
+          <button class="btn-primary w-full !py-2.5 !text-base" :disabled="busy" x-text="busy ? 'Sending…' : 'Ask for an account'"></button>
+          <p class="text-sm text-muted">
+            Already approved?
+            <button type="button" class="link" @click="show('login')">Sign in</button>
+          </p>
+        </form>
+
+        <div x-show="view === 'waiting'" role="status">
+          <h2 class="text-2xl font-semibold">Waiting for admin approval</h2>
+          <p class="mt-3 text-muted">
+            We saved your account for <span class="font-medium text-ink" x-text="signup.email"></span>.
+            You can sign in as soon as the administrator approves it.
+          </p>
+          <button type="button" class="btn-quiet mt-5" @click="show('login')">Back to sign in</button>
+        </div>
+
+      </div>
+    </main>
+  </div>
+</body>
+</html>

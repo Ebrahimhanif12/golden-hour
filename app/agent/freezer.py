@@ -462,8 +462,9 @@ class Freezer:
         return accepted
 
     async def _keep_alive(self, freeze: Freeze, basis: str, _: str) -> None:
-        if not await self._renew(freeze, basis):
-            await asyncio.sleep(self._ctx.clock.real_seconds(2))
+        renewed = await self._renew(freeze, basis)
+        # The confirming loop may still look at the old times for a moment, and would renew twice.
+        await asyncio.sleep(self._ctx.clock.real_seconds(1 if renewed else 2))
 
     async def _renew(self, freeze: Freeze, basis: str) -> bool:
         rule = next(

@@ -2,6 +2,7 @@
 
 Run it as ONE process (no --workers): the run workers and the rate limits live in memory.
 """
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,6 +21,8 @@ from app.llm import Llm
 from app.logs import setup_logging
 from app.models import Document, Event, Policy, RunBank, RunInstance
 from app.policy import SCHEMA_VERSION
+from app.portal import admin, auth, cases, notices
+from app.portal.security import seed_admin
 from app.worker import ACTIVE, Workers
 
 log = logging.getLogger("main")
@@ -30,14 +33,29 @@ FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 async def lifespan(app: FastAPI):
     setup_logging()
     init_db()
+    seed_admin()
     city, llm = CityClient(), Llm()
     workers = Workers(city, llm)
     app.state.workers = workers
+    loop, ingesting = asyncio.get_running_loop(), asyncio.Lock()
+
+    async def read_documents() -> None:
+        async with ingesting:
+            await ingest(city, llm)
+
+    def start_ingest() -> bool:
+        """Called from a request's thread."""
+        if ingesting.locked():
+            return False
+        loop.call_soon_threadsafe(lambda: workers.spawn(read_documents()))
+        return True
+
+    app.state.start_ingest = start_ingest
     log.info("started as %s against %s", settings.env_label, settings.city_url)
     # Both go on in the background, so that events are answered from the first second.
     workers.spawn(workers.recover())
     if settings.ingest_on_startup:
-        workers.spawn(ingest(city, llm))
+        workers.spawn(read_documents())
     yield
     await workers.stop()
     await city.close()
@@ -45,7 +63,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Golden Hour", lifespan=lifespan)
-app.include_router(events.router)
+for module in (events, auth, admin, cases, notices):
+    app.include_router(module.router)
 
 
 @app.get("/health")

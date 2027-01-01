@@ -10,6 +10,8 @@ BANKS = {
     "OHB": "Old Harbour Bank",
     "SKY": "Skyline Bank",
 }
+# How the account ids of each bank begin.
+ACCOUNT_PREFIXES = {"BC": "BCB", "DW": "DOEL", "NB": "NEON", "OH": "OHB", "SK": "SKY"}
 # City Notice 1: only the five banks and the City Banking Office can issue rules.
 # This is checked in code, so a forged document can't talk the LLM into trusting it.
 CITY_OFFICE = "CITY"

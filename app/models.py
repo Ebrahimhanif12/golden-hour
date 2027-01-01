@@ -242,6 +242,7 @@ class Correction(Base):
     case_id: Mapped[int] = mapped_column(ForeignKey("cases.id"), index=True)
     bank_id: Mapped[str | None] = mapped_column(ForeignKey("banks.id"))
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    step_id: Mapped[int | None]  # the decision that was marked as wrong
     case_kind: Mapped[str] = mapped_column(String(30))
     situation: Mapped[str] = mapped_column(Text)  # what the case was about
     decision: Mapped[str] = mapped_column(Text)  # what the system decided

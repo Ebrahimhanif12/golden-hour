@@ -69,7 +69,7 @@ class CaseActions:
         elif action.action_id is None and action.result is None:
             await self._send(action, maybe_sent=True)  # we stopped while sending it
         if action.result is None:
-            action.result = await self._wait(action)
+            action.result = scrub_phone(await self._wait(action))
             await db(store.update_action, action.id, result=action.result)
         return action
 
@@ -173,6 +173,10 @@ class CaseActions:
                 if self._clock.minutes_left() < 0:
                     raise RunOver("the run ended") from None
                 await self._clock.sleep(0.5)
+
+
+def scrub_phone(result: dict[str, Any]) -> dict[str, Any]:
+    return {**result, "phone": "[phone hidden]"} if "phone" in result else result
 
 
 def _same_freeze(one: dict[str, Any], other: dict[str, Any]) -> bool:

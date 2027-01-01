@@ -28,6 +28,15 @@ def test_reused_run_id_gets_a_new_instance_but_a_late_copy_does_not():
     assert store_event(started())[0] == new
 
 
+def test_the_phone_of_a_code_is_never_stored():
+    instance, _ = store_event(joined())
+    event = dict(run_id="R-1", n=2, at="x", kind="ACTION_RESULT", action_id="A-1", result={"phone": "01XXX-110234", "code": "1"})
+    store_event(event)
+    with session_scope() as session:
+        stored = session.scalars(select(Event).where(Event.n == 2)).one()
+    assert stored.payload["result"] == {"phone": "[phone hidden]", "code": "1"}
+
+
 def test_runs_are_kept_apart():
     assert store_event(joined(run_id="R-1"))[0] != store_event(joined(run_id="R-2"))[0]
 

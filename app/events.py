@@ -62,6 +62,7 @@ def store_event(event: dict[str, Any], instance_id: int | None = None) -> tuple[
 
     Pass `instance_id` when the run is already known, as when catching up from the inbox.
     """
+    event = _without_phone(event)
     with _intake_lock, session_scope() as session:
         if instance_id is None:
             instance_id = _find_instance(session, event).id
@@ -78,6 +79,14 @@ def store_event(event: dict[str, Any], instance_id: int | None = None) -> tuple[
             )
         )
         return instance_id, True
+
+
+def _without_phone(event: dict[str, Any]) -> dict[str, Any]:
+    """SEND_CODE shows the phone it was sent to. Nothing needs it, so it is never stored."""
+    result = event.get("result")
+    if isinstance(result, dict) and "phone" in result:
+        return {**event, "result": {**result, "phone": "[phone hidden]"}}
+    return event
 
 
 def _find_instance(session: Session, event: dict[str, Any]) -> RunInstance:

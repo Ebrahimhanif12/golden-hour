@@ -21,7 +21,7 @@ async def close(
             "caller_name": caller.customer["name"], "caller_owns_account": caller_owns_account,
             "facts": facts, "evidence": evidence, "uncertain": uncertainty, "<claims>": caller.text, "</claims>": "",
         },
-        smart=False,
+        smart=True,  # a frightened customer reads this, and the small model writes poor Bangla
     )  # fmt: skip
     body = {"outcome": outcome, **texts.model_dump(), "evidence": evidence}
     try:

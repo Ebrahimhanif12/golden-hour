@@ -263,6 +263,7 @@ class Freeze(Base):
     kind: Mapped[str | None] = mapped_column(String(20))  # TEMPORARY PERMANENT
     basis: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(20), default="STARTING")
+    active_from: Mapped[str | None] = mapped_column(String(40))  # city time
     expires_at: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

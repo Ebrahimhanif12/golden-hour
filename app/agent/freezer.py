@@ -44,6 +44,15 @@ class Freezer:
     async def freezes(self) -> list[Freeze]:
         return await db(store.case_freezes, self._ctx.case_id)
 
+    async def frozen(self) -> dict[str, tuple[int, str]]:
+        """The frozen amount of each account, and since when. This money can't have left after that."""
+        held: dict[str, tuple[int, str]] = {}
+        for f in await self.freezes():
+            if f.status in HOLDING and f.active_from:
+                amount, since = held.get(f.account_id, (0, f.active_from))
+                held[f.account_id] = (amount + f.amount, max(since, f.active_from))
+        return held
+
     def busy(self) -> bool:
         return any(not t.done() for t in [*self._securing.values(), *self._confirming.values()])
 
@@ -227,6 +236,7 @@ class Freezer:
                 store.save_freeze, self._ctx.run.instance_id, result["freeze_id"], case_id=self._ctx.case_id,
                 bank_id=bank, account_id=body["account_id"], amount=body["amount"], kind=result.get("kind"),
                 basis=body["basis"], status="ACTIVE", expires_at=expires,
+                active_from=self._ctx.clock.now().isoformat(),
             )  # fmt: skip
         await db(store.update_action, action.id, settled=True)
         verb = "renewed" if result.get("renewed") else "accepted"

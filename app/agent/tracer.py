@@ -71,8 +71,11 @@ class Tracer:
                 raise
         return self._transfers[ref]
 
-    async def trace(self, stolen: list[dict[str, Any]], victims: set[str], honest: set[str]) -> Trail:
-        """Where the money of these transfers is now."""
+    async def trace(
+        self, stolen: list[dict[str, Any]], victims: set[str], honest: set[str],
+        frozen: dict[str, tuple[int, str]] | None = None,
+    ) -> Trail:  # fmt: skip
+        """Where the money of these transfers is now. `frozen` is what can't leave an account, and since when."""
         seeds = [
             Edge(t["ref"], t["at"], t["from_account"], t["from_bank"], t["to_account"], t["to_bank"], t["amount"])
             for t in stolen
@@ -87,10 +90,12 @@ class Tracer:
             if account is None:
                 break
             seen[account] = inflows[account]
-            onward[account] = await self._payments_out(account, inflows[account])
+            onward[account] = await self._payments_out(account, inflows[account], (frozen or {}).get(account))
         return _summarise(seeds, onward, victims, honest)
 
-    async def _payments_out(self, account_id: str, stolen_in: dict[str, int]) -> list[Edge]:
+    async def _payments_out(
+        self, account_id: str, stolen_in: dict[str, int], frozen: tuple[int, str] | None
+    ) -> list[Edge]:
         first = min([parse(self._transfers[ref]["at"]) for ref in stolen_in])
         account = await self._city.get_account(self._run, account_id)
         newest_first = await self._city.get_account_transfers(self._run, account_id)
@@ -101,7 +106,7 @@ class Tracer:
             own_money = account["balance"] - net
 
         edges: list[Edge] = []
-        for ref, amount in allocate(history, stolen_in, own_money):
+        for ref, amount in allocate(history, stolen_in, own_money, frozen):
             transfer = await self.transfer(ref)
             if transfer is not None:
                 edges.append(
@@ -111,7 +116,9 @@ class Tracer:
         return edges
 
 
-def allocate(history: list[dict[str, Any]], stolen_in: dict[str, int], own_money: float) -> list[tuple[str, int]]:
+def allocate(
+    history: list[dict[str, Any]], stolen_in: dict[str, int], own_money: float, frozen: tuple[int, str] | None = None
+) -> list[tuple[str, int]]:
     """How much stolen money each payment out carried. `history` is oldest first."""
     biggest = max(stolen_in.values())
     lots: list[_Lot] = []
@@ -133,9 +140,12 @@ def allocate(history: list[dict[str, Any]], stolen_in: dict[str, int], own_money
         fitting = [lot for lot in live if FITS_FROM * lot.left <= amount <= lot.left]
         order = ([fitting[-1]] if fitting else []) + [lot for lot in reversed(live) if not fitting or lot is not fitting[-1]]
         carried = 0
+        can_leave = sum(lot.stolen for lot in live)
+        if frozen and parse(t["at"]) >= parse(frozen[1]):
+            can_leave = max(0, can_leave - frozen[0])
         for lot in order:
-            taken = min(amount, lot.left)
-            stolen = min(taken, lot.stolen)
+            taken = min(amount, lot.left - lot.stolen + min(lot.stolen, can_leave - carried))
+            stolen = min(taken, lot.stolen, can_leave - carried)
             lot.left -= taken
             lot.stolen -= stolen
             carried += stolen

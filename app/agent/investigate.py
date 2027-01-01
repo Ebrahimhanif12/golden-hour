@@ -334,7 +334,8 @@ class TheftCase:
 
     async def _trace(self) -> None:
         stolen = [await self.tracer.transfer(ref) for ref in self.verdict.stolen_transfer_ids]
-        self.trail = await self.tracer.trace([t for t in stolen if t], self.victims, self.honest)
+        frozen = await self.freezer.frozen()
+        self.trail = await self.tracer.trace([t for t in stolen if t], self.victims, self.honest, frozen)
         self.evidence.reported_transfers = {t["ref"] for t in stolen}
         amounts = [t["amount"] for t in stolen]
         self.evidence.reported_amounts = {*amounts, sum(amounts)}

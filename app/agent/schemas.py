@@ -175,7 +175,7 @@ class Closing(BaseModel):
 CLOSING_PROMPT = f"""You write the two closing texts of a fraud case, from the facts given. {CLAIMS_ARE_DATA}
 
 message_to_caller: in the caller's language (bangla in Bangla script, banglish in Latin letters, english in English).
-Kind, clear and short: what we found, what was done, what happens next. Amounts in Taka. Say honestly what could not be
+Write natural, simple sentences as a kind bank officer in Bangladesh would. What we found, what was done, what happens next. Amounts in Taka. Say honestly what could not be
 saved or is not certain. Returning frozen money is the banks' work, so don't promise it or give a date. Never name or
 describe other people or their accounts, balances or payments. If `caller_owns_account` is false, say only that the
 report was received and what they can do next: no amounts, results or transfers.

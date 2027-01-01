@@ -1,0 +1,217 @@
+import asyncio
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.agent import store
+from app.agent.actions import ActionDesk, CaseActions
+from app.agent.clock import CityClock
+from app.agent.rules import Learned, Rulebook, confirm_needs, paths_to_freeze, split
+from app.agent.tracer import Tracer, allocate
+from app.city_client import OutcomeUnknown, RunRef
+from app.documents import documents_in_force
+from app.events import store_event
+from app.policy import ChannelRule, ConfirmRule
+from tests.helpers import joined
+from tests.test_documents import add_document, extracted, rule
+
+START = datetime(2027, 1, 1, 23, 0, tzinfo=timezone(timedelta(hours=6)))
+
+
+def at(minute):
+    return (START + timedelta(minutes=minute)).isoformat()
+
+
+def move(ref, direction, amount, minute=0, other="X"):
+    return {"ref": ref, "dir": direction, "amount": amount, "at": at(minute), "other": other}
+
+
+# ------------------------------------------------------------ whose money is it?
+
+
+def test_everyday_payments_come_out_of_the_owners_own_money():
+    history = [move("IN1", "IN", 20000), move("BILL", "OUT", 600), move("ON", "OUT", 18800)]
+    assert allocate(history, {"IN1": 20000}, own_money=3000) == [("ON", 18800)]
+
+
+def test_everyday_payments_take_stolen_money_when_nothing_else_is_left():
+    history = [move("IN1", "IN", 20000), move("BILL", "OUT", 600)]
+    assert allocate(history, {"IN1": 20000}, own_money=100) == [("BILL", 600)]
+
+
+def test_an_earlier_sum_explains_its_own_payment_out():
+    history = [move("OTHER", "IN", 9500), move("IN1", "IN", 12000), move("CASH", "OUT", 9000)]
+    assert allocate(history, {"IN1": 12000}, own_money=0) == []
+
+
+def test_stolen_money_can_leave_in_parts():
+    history = [move("IN1", "IN", 85000), move("A", "OUT", 50000), move("B", "OUT", 35000)]
+    assert allocate(history, {"IN1": 85000}, own_money=5000) == [("A", 50000), ("B", 35000)]
+
+
+def test_two_victims_are_never_counted_twice():
+    history = [move("V1", "IN", 25000), move("V2", "IN", 30000), move("OUT", "OUT", 40000)]
+    first = sum(amount for _, amount in allocate(history, {"V1": 25000}, own_money=0))
+    second = sum(amount for _, amount in allocate(history, {"V2": 30000}, own_money=0))
+    assert first + second == 40000
+
+
+def test_frozen_money_cannot_have_left():
+    history = [move("IN1", "IN", 12000), move("CASH", "OUT", 3000, minute=30)]
+    assert allocate(history, {"IN1": 12000}, own_money=3500, frozen=(12000, at(10))) == []
+    assert allocate(history, {"IN1": 12000}, own_money=3500, frozen=(10000, at(10))) == [("CASH", 2000)]
+    assert allocate(history, {"IN1": 12000}, own_money=3500, frozen=(12000, at(40))) == [("CASH", 3000)]
+
+
+class City:
+    """Accounts A -> B -> C and cash, with the owner's own money on each."""
+
+    def __init__(self, transfers, balances):
+        self.transfers, self.balances = transfers, balances
+
+    async def get_transfer(self, run, ref):
+        return next(t for t in self.transfers if t["ref"] == ref)
+
+    async def get_account(self, run, account):
+        return {"view": "FULL", "bank": "BCB", "balance": self.balances[account]}
+
+    async def get_account_transfers(self, run, account):
+        found = [{**t, "dir": "IN" if t["to_account"] == account else "OUT"} for t in self.transfers
+                 if account in (t["from_account"], t["to_account"])]  # fmt: skip
+        return sorted(found, key=lambda t: t["at"], reverse=True)
+
+
+def transfer(ref, minute, amount, source, target):
+    return dict(ref=ref, at=at(minute), amount=amount, from_account=source, from_bank="BCB", to_account=target,
+                to_bank="CASH" if target == "CASH" else "BCB", memo="")  # fmt: skip
+
+
+def trace(transfers, balances, honest=frozenset()):
+    tracer = Tracer(City(transfers, balances), None)
+
+    async def scenario():
+        return await tracer.trace([await tracer.transfer(transfers[0]["ref"])], {"VICTIM"}, set(honest))
+
+    return asyncio.run(scenario())
+
+
+CHAIN = [
+    transfer("T1", 0, 50000, "VICTIM", "A"),
+    transfer("T2", 3, 30000, "A", "B"),
+    transfer("T3", 5, 18000, "A", "C"),
+    transfer("T4", 8, 10000, "B", "CASH"),
+]
+
+
+def test_money_is_followed_to_where_it_is_now():
+    trail = trace(CHAIN, {"A": 2500, "B": 20700, "C": 18000})
+    assert trail.holdings == {"A": 2000, "B": 20000, "C": 18000}
+    assert trail.cashed == 10000
+    assert trail.arrivals("B") == ["T2"]
+
+
+def test_an_honest_receiver_is_neither_followed_nor_held():
+    trail = trace(CHAIN, {"A": 2500, "B": 20700, "C": 18000}, honest={"B"})
+    assert trail.spent == {"B": 30000} and trail.cashed == 0
+    assert "B" not in trail.holdings
+
+
+def test_money_that_goes_in_a_circle_ends():
+    circle = [transfer("T1", 0, 10000, "VICTIM", "A"), transfer("T2", 1, 10000, "A", "B"), transfer("T3", 2, 10000, "B", "A")]
+    trail = trace(circle, {"A": 10000, "B": 0})
+    assert sum(trail.holdings.values()) == 10000
+
+
+# ------------------------------------------------------------ which rule?
+
+
+TEMPORARY = rule("TEMP").model_copy(update={
+    "kind": "TEMPORARY", "evidence": ["TX_TRACE", "CALLER_STATEMENT"], "duration_minutes": 45, "renewable": True,
+    "confirm": ConfirmRule(evidence=["TX_TRACE"], police_report_above=10000),
+})  # fmt: skip
+WITH_POLICE = rule("PERM").model_copy(update={"police_report_above": 10000})
+
+
+def test_a_police_report_is_needed_only_above_the_amount():
+    at_the_limit = paths_to_freeze([TEMPORARY, WITH_POLICE], 10000, Learned())
+    assert [p.rule.cite_as for p in at_the_limit] == ["PERM", "TEMP"]
+    assert "POLICE_REPORT" not in at_the_limit[0].needs
+    assert "POLICE_REPORT" in paths_to_freeze([WITH_POLICE], 10001, Learned())[0].needs
+    assert confirm_needs(TEMPORARY, 10000) == {"TX_TRACE"}
+    assert confirm_needs(TEMPORARY, 10001) == {"TX_TRACE", "POLICE_REPORT"}
+
+
+def test_every_path_needs_a_trace_even_if_a_document_forgets_it():
+    careless = rule("X").model_copy(update={"evidence": ["CALLER_STATEMENT"]})
+    assert "TX_TRACE" in paths_to_freeze([careless], 1, Learned())[0].needs
+
+
+def test_limits_split_a_request_only_if_the_bank_allows_it():
+    limited = rule("X").model_copy(update={"max_amount_per_request": 500, "may_split": True})
+    assert split(1200, paths_to_freeze([limited], 1200, Learned())[0]) == [500, 500, 200]
+    single = limited.model_copy(update={"one_request_per_account": True})
+    assert split(1200, paths_to_freeze([single], 1200, Learned())[0]) == [500]
+
+
+def test_a_refused_basis_is_not_used_again():
+    assert paths_to_freeze([WITH_POLICE], 5, Learned(bad_bases={"PERM"})) == []
+
+
+def test_the_night_channel_counts_only_in_its_hours():
+    add_document("DAY")
+    book = Rulebook(documents_in_force(START.date()))
+    policy = extracted([]).model_copy(
+        update={"channel_rule": ChannelRule(channel="NIGHT", from_time="23:30", until_time="06:00", cite_as="DAY")}
+    )
+    object.__setattr__(book.documents[0], "policy", policy)
+    assert book.channel("BCB", START.replace(hour=23, minute=29))[0] is None
+    assert book.channel("BCB", START.replace(hour=23, minute=30)) == ("NIGHT", "DAY")
+    assert book.channel("BCB", START.replace(hour=5, minute=59))[0] == "NIGHT"
+    assert book.channel("BCB", START.replace(hour=6, minute=0))[0] is None
+
+
+# ------------------------------------------------------------ no answer from a bank
+
+
+FREEZE = {"type": "REQUEST_FREEZE", "account_id": "A", "amount": 10, "basis": "D", "evidence": ["T1"]}
+
+
+class SilentBank:
+    """Doesn't answer the first freeze request. `received` says whether it had arrived."""
+
+    def __init__(self, desk, instance, received):
+        self.desk, self.instance, self.received, self.sent = desk, instance, received, []
+
+    async def start_action(self, run, case, body, key):
+        self.sent.append((body["type"], key))
+        if body["type"] == "REQUEST_FREEZE" and len(self.sent) == 1:
+            raise OutcomeUnknown(504, "BANK_TIMEOUT")
+        listed = [{**FREEZE, "sent_at": "x", "status": "ACCEPTED", "freeze_id": "F1", "kind": "PERMANENT"}]
+        result = {"requests": listed if self.received else []}
+        if body["type"] == "REQUEST_FREEZE":
+            result = {"status": "ACCEPTED", "freeze_id": "F2", "kind": "PERMANENT"}
+        action_id = f"A{len(self.sent)}"
+        self.desk.deliver(self.instance, action_id, result)
+        return {"action_id": action_id, "ready_at": at(0)}
+
+
+@pytest.mark.parametrize("received, freeze_id, requests", [(True, "F1", 1), (False, "F2", 2)])
+def test_after_a_timeout_the_bank_is_asked_before_anything_is_repeated(received, freeze_id, requests):
+    instance, _ = store_event(joined())
+    case_id = store.create_case(run_instance_id=instance, city_case_id="K-1", title="")
+
+    async def scenario():
+        desk = ActionDesk()
+        bank = SilentBank(desk, instance, received)
+        clock = CityClock(START, START + timedelta(hours=1), 0.05, time.time())
+        actions = CaseActions(bank, desk, RunRef("R-1", instance, case_id), "K-1", clock)
+        first = await actions.perform("key", FREEZE)
+        again = await actions.perform("key", FREEZE)  # as after a restart
+        return bank, first, again
+
+    bank, first, again = asyncio.run(scenario())
+    assert first.result["freeze_id"] == again.result["freeze_id"] == freeze_id
+    kinds = [kind for kind, _ in bank.sent]
+    assert kinds.count("REQUEST_FREEZE") == requests and kinds[1] == "LIST_REQUESTS"
+    assert len({key for kind, key in bank.sent if kind == "REQUEST_FREEZE"}) == 1

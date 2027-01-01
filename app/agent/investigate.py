@@ -482,11 +482,11 @@ class TheftCase:
         await closer.close(
             self.ctx, outcome, self.callers[0],
             {
-                "what_happened": verdict.reasons, "stolen_tk": stolen, "frozen_for_good_tk": secured,
+                "what_happened": "The bank's records confirm the theft", "stolen_tk": stolen, "frozen_for_good_tk": secured,
                 "frozen_only_for_a_time_tk": loose, "taken_out_as_cash_tk": self.trail.cashed,
                 "spent_at_honest_receivers_tk": sum(self.trail.spent.values()),
                 "for_the_bank_only": {
-                    "trail": [asdict(e) for e in self.trail.edges], "freezes": freezes,
+                    "reasons": verdict.reasons, "trail": [asdict(e) for e in self.trail.edges], "freezes": freezes,
                     "not_possible": self.freezer.given_up,
                 },
             },

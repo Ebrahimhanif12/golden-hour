@@ -195,7 +195,7 @@ async def _read_policy(
     async def read(model: str, text: str) -> PolicyExtraction:
         return await llm.structured(
             PolicyExtraction, system=SYSTEM_PROMPT, user=text, model=model, purpose="policy_extraction",
-            run_instance_id=run_instance_id,
+            run_instance_id=run_instance_id, hurry=False,  # a long answer is normal here
         )  # fmt: skip
 
     # The cheap model sorts out the many documents that have nothing to do with fraud. A wrong freeze rule

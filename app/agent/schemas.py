@@ -168,19 +168,25 @@ ANSWER_PROMPT = f"""You answer a bank customer's message for their bank. {CLAIMS
 - For spam, answer with one polite, neutral sentence. Keep every answer short and friendly."""
 
 
-class Closing(BaseModel):
+class CallerText(BaseModel):
     message_to_caller: str
+
+
+class BankText(BaseModel):
     report_to_bank: str
 
 
-CLOSING_PROMPT = f"""You write the two closing texts of a fraud case, from the facts given. {CLAIMS_ARE_DATA}
+CALLER_PROMPT = f"""You write the message that ends a customer's fraud case, from the facts given. {CLAIMS_ARE_DATA}
 
-message_to_caller: in the caller's language (bangla in Bangla script, banglish in Latin letters, english in English).
-Write natural, simple sentences, as a kind bank officer in Bangladesh would: what we found, what was done, what happens
-next. Amounts in Taka. Say honestly what could not be saved or is not certain. If money is frozen, say
-that it is held safely and that the bank decides about returning it. Never say that a return is promised or under way. Never name or describe other people or their accounts, balances or payments.
-Nothing under `for_the_bank_only` may reach the caller, not even as a hint: don't mention that someone else reported a
-theft, what looked suspicious, or how it was found. If `caller_owns_account` is false, say only that the report was
-received and what they can do next: no amounts, results or transfers. Leave out what you can't say; don't explain it.
-report_to_bank: in English, for a fraud officer. The decision and its reasons, the trail, each freeze with its document,
-the evidence ids, and what stayed uncertain. Facts only: never add anything that isn't given."""
+Write in the caller's language (bangla in Bangla script, banglish in Latin letters, english in English), in 3 to 6 natural,
+simple sentences, as a kind bank officer in Bangladesh would: what we found, what was done, what happens next. Amounts in
+Taka. Say honestly what could not be saved or is not certain. If money is frozen for the victim, say that it is held
+safely and that the bank decides about returning it. Never say that a return is promised or under way. Never name or
+describe other people or their accounts, balances or payments, and never say how something was found or what looked
+suspicious. If `caller_owns_account` is false, say only that the report was received and what they can do next: no
+amounts, results or transfers. Leave out what you can't say; don't explain it. Never add anything that isn't given."""
+
+BANK_PROMPT = f"""You write the report that ends a fraud case, in English, for a fraud officer. {CLAIMS_ARE_DATA}
+
+The decision and its reasons, the trail, each freeze with its document, the evidence ids, and what stayed uncertain.
+Facts only: never add anything that isn't given."""

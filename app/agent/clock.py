@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 LAST_MINUTES = 4
 CLOSING_SECONDS = 20
-LAST_CALL_SECONDS = 8  # closing a case takes this long: two texts and one request
+LAST_CALL_SECONDS = 15  # closing a case takes this long: two texts and one request
 
 
 def parse(at: str) -> datetime:

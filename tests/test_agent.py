@@ -5,15 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agent import store
+from app.agent import closer, store
 from app.agent.actions import ActionDesk, CaseActions
 from app.agent.clock import CityClock
 from app.agent.freezer import Freezer
 from app.agent.rules import Learned, Rulebook, confirm_needs, paths_to_freeze, split
+from app.agent.schemas import BankText, CallerText
 from app.agent.tracer import Tracer, allocate
 from app.city_client import OutcomeUnknown, RunRef
 from app.documents import documents_in_force
 from app.events import store_event
+from app.llm import first_answer
 from app.models import Freeze
 from app.policy import ChannelRule, ConfirmRule
 from tests.helpers import joined
@@ -131,13 +133,80 @@ def test_a_report_that_comes_during_a_renewal_confirms_at_once(monkeypatch):
 
 @pytest.mark.parametrize(
     "minutes_left, sent, loose, waits",
-    [(3.5, 1, True, True), (0.5, 1, True, False), (3.5, 0, True, False), (8, 0, True, True), (8, 0, False, False)],
+    [(3.5, 1, True, True), (1.5, 1, True, False), (3.5, 0, True, False), (8, 0, True, True), (8, 0, False, False)],
 )
 def test_a_case_stays_open_while_a_confirmation_can_still_arrive(minutes_left, sent, loose, waits):
     clock = CityClock(START, START + timedelta(minutes=65), 9, time.time() - (65 - minutes_left) * 9)
     freezer = Freezer(SimpleNamespace(clock=clock), None, None, None)
     freezer._confirms_sent = sent
     assert freezer.may_still_confirm(loose) is waits
+
+
+# ------------------------------------------------------------ closing
+
+
+@pytest.mark.parametrize("delays, expected", [([0, 0], (0, 1)), ([5, 0], (1, 2)), (["fails", 0], None), ([0.06, "fails"], (0, 2))])
+def test_a_slow_answer_gets_a_backup(delays, expected):
+    asked = []
+
+    async def ask():
+        number = len(asked)
+        asked.append(number)
+        if delays[number] == "fails":
+            raise ValueError
+        await asyncio.sleep(delays[number])
+        return number
+
+    if expected is None:
+        with pytest.raises(ValueError):
+            asyncio.run(first_answer(ask, 0.03))
+    else:
+        assert (asyncio.run(first_answer(ask, 0.03)), len(asked)) == expected
+
+
+def closing(minutes_left, decide):
+    sent, prompts = [], {}
+
+    async def close_case(run, case_id, body):
+        sent.append(body)
+
+    async def deciding(key, schema, prompt, facts, smart):
+        prompts[schema] = str(facts)
+        return await decide(schema)
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    ctx = SimpleNamespace(
+        clock=CityClock(START, START + timedelta(minutes=65), 1, time.time() - 65 + minutes_left), decide=deciding, step=nothing,
+        city=SimpleNamespace(close_case=close_case), run=None, city_case_id="K-1", case_id=-1,
+    )
+    caller = SimpleNamespace(triage={"language": "bangla"}, customer={"name": "N"}, text="T")
+    facts = {"what_happened": "refused", "for_the_bank_only": {"reasons": ["SECRET"]}}
+    asyncio.run(closer.close(ctx, "RELEASE_REFUSED", caller, facts, ["TX-1"], caller_owns_account=True, uncertainty="SECRET too"))
+    return sent[0], prompts
+
+
+def test_the_callers_text_is_written_without_the_banks_facts(monkeypatch):
+    monkeypatch.setattr(store, "mark_closed", lambda *a, **k: None)
+
+    async def decide(schema):
+        return schema(**{next(iter(schema.model_fields)): "text"})
+
+    body, prompts = closing(20, decide)
+    assert "SECRET" not in prompts[CallerText] and "SECRET" in prompts[BankText]
+    assert body["message_to_caller"] == body["report_to_bank"] == "text"
+
+
+def test_a_case_closes_even_if_the_llm_is_too_slow(monkeypatch):
+    monkeypatch.setattr(store, "mark_closed", lambda *a, **k: None)
+
+    async def decide(schema):
+        await asyncio.sleep(60)
+
+    body, _ = closing(4, decide)
+    assert body["message_to_caller"] == closer.PLAIN_MESSAGE["bangla"]
+    assert "SECRET" in body["report_to_bank"] and "SECRET" not in body["message_to_caller"]
 
 
 # ------------------------------------------------------------ whose money is it?

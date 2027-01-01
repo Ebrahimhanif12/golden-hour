@@ -1,17 +1,20 @@
 import asyncio
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from app.agent import store
 from app.agent.actions import ActionDesk, CaseActions
 from app.agent.clock import CityClock
+from app.agent.freezer import Freezer
 from app.agent.rules import Learned, Rulebook, confirm_needs, paths_to_freeze, split
 from app.agent.tracer import Tracer, allocate
 from app.city_client import OutcomeUnknown, RunRef
 from app.documents import documents_in_force
 from app.events import store_event
+from app.models import Freeze
 from app.policy import ChannelRule, ConfirmRule
 from tests.helpers import joined
 from tests.test_documents import add_document, extracted, rule
@@ -25,6 +28,45 @@ def at(minute):
 
 def move(ref, direction, amount, minute=0, other="X"):
     return {"ref": ref, "dir": direction, "amount": amount, "at": at(minute), "other": other}
+
+
+# ------------------------------------------------------------ when to renew
+
+
+class StillClock:
+    """A clock that stands still, `minute` minutes after START."""
+
+    def __init__(self, minute, ends=65):
+        self._now, self._ends = START + timedelta(minutes=minute), START + timedelta(minutes=ends)
+
+    def minutes_until(self, moment):
+        return (moment - self._now).total_seconds() / 60
+
+    def minutes_left(self):
+        return self.minutes_until(self._ends)
+
+
+def renews(minute, documented=30, real=None, ends=65):
+    freezer = Freezer(SimpleNamespace(clock=StillClock(minute, ends)), None, None, None)
+    freezer._learned["B"] = Learned(lifetime=real)
+    return freezer._time_to_renew(Freeze(bank_id="B", renewed_at=at(0)), documented)
+
+
+def test_a_temporary_freeze_is_renewed_early():
+    assert [renews(m) for m in (9, 10, 20)] == [False, True, True]
+
+
+def test_a_bank_that_ends_freezes_early_is_renewed_sooner():
+    assert [renews(m, real=18) for m in (5, 6)] == [False, True]
+
+
+def test_a_freeze_without_a_stated_time_is_renewed_too():
+    assert [renews(m, documented=None) for m in (4, 5)] == [False, True]
+
+
+def test_no_renewal_when_the_freeze_outlasts_the_run():
+    assert not renews(12, ends=17)
+    assert renews(12, ends=19)
 
 
 # ------------------------------------------------------------ whose money is it?

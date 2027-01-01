@@ -88,3 +88,38 @@ def test_rate_limit():
         return asyncio.get_running_loop().time() - start
 
     assert asyncio.run(scenario()) >= 2.0
+
+
+def test_a_bank_that_answers_after_our_time_limit_leaves_the_outcome_open(monkeypatch):
+    """A real connection: the city sends its 504 later than we wait, and meanwhile other requests go through."""
+    monkeypatch.setattr(city_client, "REQUEST_TIMEOUT_SECONDS", 0.4)
+    store_event(joined())
+    sent = []
+
+    async def city(reader, writer):
+        head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        sent.append(head.split(" ")[0])
+        slow = head.startswith("POST")
+        await asyncio.sleep(1 if slow else 0)
+        body = b'{"error": "BANK_TIMEOUT"}' if slow else b'{"account_id": "X"}'
+        status = b"504 Gateway Timeout" if slow else b"200 OK"
+        writer.write(b"HTTP/1.1 " + status + b"\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body)
+        writer.close()
+
+    async def scenario():
+        server = await asyncio.start_server(city, "127.0.0.1", 0)
+        monkeypatch.setattr(city_client.settings, "city_url", f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+        client = CityClient()
+        freeze = asyncio.ensure_future(start_freeze(client))
+        await asyncio.sleep(0.1)
+        account = await client.get_account(RUN, "X")
+        waiting = not freeze.done()
+        result = (await asyncio.gather(freeze, return_exceptions=True))[0]
+        await client.close()
+        server.close()
+        return account, waiting, result
+
+    account, waiting, result = asyncio.run(scenario())
+    assert account["account_id"] == "X" and waiting
+    assert isinstance(result, OutcomeUnknown) and result.code == "ReadTimeout"
+    assert sent.count("POST") == 1

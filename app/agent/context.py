@@ -69,12 +69,15 @@ class CaseContext:
         """Something happened that may matter to this case."""
         self._changed.set()
 
-    async def wait_for_change(self, minutes: float) -> None:
+    async def wait_for_change(self, minutes: float) -> bool:
+        """True if something happened, False if only the time went by."""
         try:
             await asyncio.wait_for(self._changed.wait(), max(0.05, self.clock.real_seconds(minutes)))
         except TimeoutError:
             pass
+        changed = self._changed.is_set()
         self._changed.clear()
+        return changed
 
     def spawn(self, work: Awaitable[Any]) -> asyncio.Task:
         """Work beside the main line of the case. It wakes the case when it ends."""

@@ -7,7 +7,7 @@ import pytest
 
 from app.agent import closer, store
 from app.agent.actions import ActionDesk, CaseActions
-from app.agent.clock import CityClock
+from app.agent.clock import CityClock, parse
 from app.agent.freezer import Freezer
 from app.agent.rules import Learned, Rulebook, confirm_needs, paths_to_freeze, split
 from app.agent.schemas import BankText, CallerText
@@ -432,3 +432,75 @@ def test_after_a_timeout_the_bank_is_asked_before_anything_is_repeated(received,
     kinds = [kind for kind, _ in bank.sent]
     assert kinds.count("REQUEST_FREEZE") == requests and kinds[1] == "LIST_REQUESTS"
     assert len({key for kind, key in bank.sent if kind == "REQUEST_FREEZE"}) == 1
+
+
+class SlowBank:
+    """Every freeze request arrives, but its answer is lost. LIST_REQUESTS shows each as decided after 6 city minutes."""
+
+    def __init__(self, desk, instance, clock):
+        self.desk, self.instance, self.clock, self.sent, self.freezes = desk, instance, clock, [], []
+
+    async def start_action(self, run, case, body, key):
+        self.sent.append(body["type"])
+        now = self.clock.now()
+        if body["type"] == "REQUEST_FREEZE":
+            self.freezes.append({k: body[k] for k in ("account_id", "amount", "basis")} | {"sent_at": now.isoformat()})
+            raise OutcomeUnknown(504, "BANK_TIMEOUT")
+        action_id, result = f"A{len(self.sent)}", {"status": "AVAILABLE"}
+        if body["type"] == "LIST_REQUESTS":
+            ready = now + timedelta(minutes=1)
+            result = {"requests": [
+                {**f, "status": "ACCEPTED", "freeze_id": f"F{n}", "kind": "PERMANENT"}
+                if ready >= parse(f["sent_at"]) + timedelta(minutes=6) else {**f, "status": "PENDING"}
+                for n, f in enumerate(self.freezes)
+            ]}  # fmt: skip
+        self.desk.deliver(self.instance, action_id, result)
+        return {"action_id": action_id, "ready_at": now.isoformat()}
+
+
+def with_slow_bank(scenario):
+    instance, _ = store_event(joined())
+    case_id = store.create_case(run_instance_id=instance, city_case_id="K-1", title="")
+
+    async def run():
+        desk, clock = ActionDesk(), CityClock(START, START + timedelta(hours=1), 0.1, time.time())
+        bank = SlowBank(desk, instance, clock)
+        return bank, await scenario(CaseActions(bank, desk, RunRef("R-1", instance, case_id), "K-1", clock), clock)
+
+    return asyncio.run(run())
+
+
+def test_the_case_goes_on_while_a_lost_freeze_is_still_pending():
+    async def scenario(actions, clock):
+        freeze = asyncio.ensure_future(actions.perform("f", FREEZE))
+        await clock.sleep(2)
+        await actions.perform("ask", {"type": "ASK_CALLER", "info": "X", "message_id": "M"})
+        pending = not freeze.done()
+        return pending, await freeze
+
+    bank, (pending, action) = with_slow_bank(scenario)
+    assert pending and action.result["freeze_id"] == "F0"
+    assert bank.sent.count("REQUEST_FREEZE") == 1
+    assert bank.sent.count("LIST_REQUESTS") <= 3  # one look at once, and one when the answer is due
+
+
+def test_two_equal_lost_freezes_are_not_taken_for_each_other():
+    async def scenario(actions, clock):
+        return await asyncio.gather(actions.perform("f1", FREEZE), actions.perform("f2", FREEZE))
+
+    bank, both = with_slow_bank(scenario)
+    assert {a.result["freeze_id"] for a in both} == {"F0", "F1"} and bank.sent.count("REQUEST_FREEZE") == 2
+
+
+@pytest.mark.parametrize("kind, status, amount, settled", [
+    ("PERMANENT", "ACTIVE", 5, True), ("PERMANENT", "ACTIVE", 4, False),
+    ("TEMPORARY", "ACTIVE", 5, False), ("PERMANENT", "UNDER_REVIEW", 5, False),
+])  # fmt: skip
+def test_a_case_rests_only_when_all_money_is_frozen_for_good(kind, status, amount, settled):
+    freezer = Freezer(None, None, lambda: SimpleNamespace(holdings={"A": 5, "B": 0}), lambda: [])
+
+    async def freezes():
+        return [Freeze(freeze_id="FZ", account_id="A", amount=amount, kind=kind, status=status)]
+
+    freezer.freezes = freezes
+    assert asyncio.run(freezer.settled()) is settled

@@ -5,6 +5,8 @@ city has before it sends the same request again.
 """
 import asyncio
 import logging
+from collections import defaultdict
+from datetime import timedelta
 from typing import Any
 
 from app.agent import store
@@ -16,6 +18,8 @@ from app.models import Action
 log = logging.getLogger("actions")
 
 GRACE_MINUTES = 1.5  # how late a result event may be before we ask for it
+FREEZE_MINUTES = 6  # how long a bank usually takes to decide on a freeze
+LIST_MINUTES = 1  # how long LIST_REQUESTS takes; it shows the city as it is when it is ready
 
 
 class RunOver(Exception):
@@ -54,7 +58,8 @@ class CaseActions:
         self._run = run
         self._city_case_id = city_case_id
         self._clock = clock
-        self._sending = asyncio.Lock()
+        # Only requests that could be mistaken for each other wait for each other. The rest of the case goes on.
+        self._sending: dict[tuple, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._lists = 0
 
     async def perform(self, key: str, body: dict[str, Any]) -> Action:
@@ -75,10 +80,10 @@ class CaseActions:
 
     async def _send(self, action: Action, maybe_sent: bool) -> None:
         while True:
-            async with self._sending:
+            async with self._sending[_mistakable(action.body)]:
                 try:
                     if maybe_sent and await self._recover(action):
-                        return
+                        break
                     started = await self._city.start_action(
                         self._run, self._city_case_id, action.body, action.idempotency_key
                     )
@@ -95,6 +100,8 @@ class CaseActions:
             if self._clock.minutes_left() <= 0:
                 raise RunOver("the run ended before the bank answered")
             await self._clock.sleep(0.5)
+        if action.action_id is None and action.result is None:
+            await self._hear_of_freeze(action)
 
     async def _started(self, action: Action, action_id: str, ready_at: str) -> None:
         action.action_id, action.ready_at = action_id, ready_at
@@ -131,24 +138,40 @@ class CaseActions:
         return False
 
     async def _recover_freeze(self, action: Action) -> bool:
-        """Asks the banks which freeze requests they really received in this case."""
+        """Asks the banks whether they received this freeze request. If so, `ready_at` keeps when it was sent."""
         others = [
             a for a in await db(store.case_actions, action.case_id, "REQUEST_FREEZE")
-            if a.id != action.id and _same_freeze(a.body, action.body) and (a.action_id or a.result)
+            if a.id != action.id and _same_freeze(a.body, action.body) and (a.action_id or a.result or a.ready_at)
         ]  # fmt: skip
-        while True:
-            listed = await self._list_requests()
-            same = [request for request in listed if _same_freeze(request, action.body)]
-            if len(same) <= len(others):
-                return False
-            newest = max(same, key=lambda request: request["sent_at"])
-            if newest["status"] != "PENDING":
-                wanted = ("status", "freeze_id", "kind", "renewed", "reason")
-                action.result = {k: newest[k] for k in wanted if newest.get(k) is not None}
-                action.ready_at = newest["sent_at"]  # the earliest it can have been decided
-                await db(store.update_action, action.id, result=action.result, ready_at=action.ready_at)
-                return True
-            await self._clock.sleep(1)
+        same = [request for request in await self._list_requests() if _same_freeze(request, action.body)]
+        if len(same) <= len(others):
+            return False
+        for other in others:  # those found in the same way are known by their time
+            taken = next((r for r in same if other.action_id is None and r["sent_at"] == other.ready_at), None)
+            if taken:
+                same.remove(taken)
+        await self._found(action, max(same, key=lambda request: request["sent_at"]))
+        return True
+
+    async def _found(self, action: Action, request: dict[str, Any]) -> None:
+        action.ready_at = request["sent_at"]  # the earliest it can have been decided
+        if request["status"] != "PENDING":
+            wanted = ("status", "freeze_id", "kind", "renewed", "reason")
+            action.result = {k: request[k] for k in wanted if request.get(k) is not None}
+        await db(store.update_action, action.id, result=action.result, ready_at=action.ready_at)
+
+    async def _hear_of_freeze(self, action: Action) -> None:
+        """The bank has the request, but no event will tell its answer, so the agent asks when it is due."""
+        sent_at = action.ready_at
+        due = parse(sent_at) + timedelta(minutes=FREEZE_MINUTES)
+        while action.result is None:
+            await self._clock.sleep(max(0.5, self._clock.minutes_until(due) - LIST_MINUTES + 0.2))
+            for request in await self._list_requests():
+                if _same_freeze(request, action.body) and request["sent_at"] == sent_at:
+                    await self._found(action, request)
+                    break
+            if action.result is None and self._clock.minutes_left() < 0:
+                raise RunOver("the run ended before the bank answered")
 
     async def _list_requests(self) -> list[dict[str, Any]]:
         """Only a question, so unlike the others it may be sent again freely."""
@@ -182,3 +205,8 @@ def scrub_phone(result: dict[str, Any]) -> dict[str, Any]:
 
 def _same_freeze(one: dict[str, Any], other: dict[str, Any]) -> bool:
     return all(one.get(k) == other.get(k) for k in ("account_id", "amount", "basis"))
+
+
+def _mistakable(body: dict[str, Any]) -> tuple:
+    """After a lost answer, two requests with the same mark can't be told apart."""
+    return (body["type"], *(body.get(k) for k in ("account_id", "amount", "basis") if body["type"] == "REQUEST_FREEZE"))

@@ -25,6 +25,7 @@ RENEW_AFTER_SHARE = 1 / 3
 SAFE_SHARE = 0.6  # of its documented time, a freeze is taken to last this long for sure
 UNSTATED_LIFETIME = 15.0
 CONFIRM_MINUTES = 3
+LOOK_MINUTES = 1  # between two looks at an account while evidence is on its way
 HOLDING = ("STARTING", "ACTIVE", "UNDER_REVIEW")
 
 
@@ -70,6 +71,15 @@ class Freezer:
         if self._confirms_sent:
             return not self._ctx.clock.last_call(seconds=LAST_CALL_CONFIRMING_SECONDS)
         return loose and not self._ctx.clock.last_call(CONFIRM_MINUTES)
+
+    async def settled(self) -> bool:
+        """All the stolen money still on accounts is frozen for good, so without news from the city nothing moves."""
+        permanent: dict[str, int] = {}
+        for f in await self.freezes():
+            if f.kind == "PERMANENT" and f.status == "ACTIVE":
+                permanent[f.account_id] = permanent.get(f.account_id, 0) + f.amount
+        covered = all(permanent.get(a, 0) >= held for a, held in self._trail().holdings.items())
+        return bool(permanent) and covered and not self.busy()
 
     async def uncovered(self) -> dict[str, int]:
         """Stolen money that sits on an account and isn't frozen yet."""
@@ -145,6 +155,7 @@ class Freezer:
     ) -> tuple[Path | None, list[str], str | None]:
         """Waits until one way to a freeze has all its evidence. Everything is asked for at the same time."""
         explained = False
+        looked_at = self._ctx.clock.now()
         while self._ctx.clock.minutes_left() > 0:
             rulebook = await self._ctx.rulebook()
             paths = paths_to_freeze(rulebook.freeze_rules(bank), amount, learned)
@@ -173,8 +184,10 @@ class Freezer:
                 await self._give_up(account_id, f"the caller can't give what {bank} needs: {_words(waiting)}")
                 return None, [], None
             await asyncio.sleep(self._ctx.clock.real_seconds(0.3))
-            if await self._amount_to_freeze(account_id) <= 0:
-                return None, [], None
+            if self._ctx.clock.minutes_until(looked_at) <= -LOOK_MINUTES:
+                looked_at = self._ctx.clock.now()
+                if await self._amount_to_freeze(account_id) <= 0:
+                    return None, [], None
         return None, [], None
 
     def _gather(self, missing: set[str], account_id: str, path: Path, ids: list[str]) -> None:
@@ -372,7 +385,7 @@ class Freezer:
     async def _make_permanent(self, freeze_id: str) -> None:
         """Confirms a temporary or reviewed freeze, and renews it while the evidence isn't there yet."""
         refusals = 0
-        told = False
+        told = checked = False
         bad: set[str] = set()
         while self._ctx.clock.minutes_left() > CONFIRM_MINUTES and refusals < 4:
             freeze = next((f for f in await self.freezes() if f.freeze_id == freeze_id), None)
@@ -390,8 +403,10 @@ class Freezer:
                 await self._ctx.step("CONFIRM_NOT_POSSIBLE", f"No rule in force can confirm {freeze_id}", ok=False)
                 return
             needs = confirm_needs(rule, freeze.amount) | self._learned.setdefault(freeze.bank_id, Learned()).extra_evidence
-            await self._ctx.city.get_account(self._ctx.run, freeze.account_id)
-            self._evidence.account_checked(freeze.account_id)
+            if not checked:
+                await self._ctx.city.get_account(self._ctx.run, freeze.account_id)
+                self._evidence.account_checked(freeze.account_id)
+                checked = True
             ids, missing = await self._evidence.collect(
                 frozenset(needs), freeze.account_id, self._trail().arrivals(freeze.account_id),
                 approval=await self._approval(freeze.account_id, freeze.amount), about=rule.statement_about,
@@ -400,6 +415,7 @@ class Freezer:
                 if await self._confirm(freeze, rule.cite_as, ids, refusals):
                     return
                 refusals += 1
+                checked = False
                 reason = self._last_reason
                 if reason == "BASIS_INVALID":
                     bad.add(rule.cite_as)

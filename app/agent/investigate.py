@@ -27,6 +27,7 @@ SIDE_PAYMENT_SHARE = 0.10  # smaller payments of the same hour are everyday nois
 AMOUNT_TOLERANCE = 0.05
 SURE_ENOUGH = 0.7
 LOOK_AGAIN_MINUTES = 2
+FULL_LOOK_MINUTES = 10  # the same when all the money is frozen for good and the city reports nothing new
 WATCH_MINUTES = 30
 STORY = "HOW_IT_HAPPENED"
 
@@ -326,11 +327,16 @@ class TheftCase:
                 return  # nothing is left that could be saved
             for account_id in uncovered:
                 self._watch(account_id)
-            await self.ctx.wait_for_change(LOOK_AGAIN_MINUTES)
-            before = self.verdict
-            self.callers = await self.ctx.messages()
-            self._order_callers(reported)
-            verdict = await self._ask_for_verdict(reported)
+            looked_at = self.ctx.clock.now()
+            while True:
+                news = await self.ctx.wait_for_change(LOOK_AGAIN_MINUTES)
+                before = self.verdict
+                self.callers = await self.ctx.messages()
+                self._order_callers(reported)
+                verdict = await self._ask_for_verdict(reported)  # also sees new payments from the victim
+                rested = self.ctx.clock.minutes_until(looked_at) > -FULL_LOOK_MINUTES and not self.ctx.clock.closing_time()
+                if news or verdict != before or not rested or not await self.freezer.settled():
+                    break
             if verdict.verdict == "NOT_THEFT" and verdict is not before:
                 await self.freezer.release_all("New information shows that this was not a theft: " + " ".join(verdict.reasons))
                 return

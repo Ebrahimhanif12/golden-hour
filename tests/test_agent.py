@@ -69,6 +69,77 @@ def test_no_renewal_when_the_freeze_outlasts_the_run():
     assert renews(12, ends=19)
 
 
+# ------------------------------------------------------------ confirming
+
+
+def waiting_freezer(perform, clock=None):
+    """One temporary freeze whose renewal and confirmation are answered by `perform`."""
+    freeze = Freeze(
+        freeze_id="FZ", bank_id="B", account_id="A", amount=5, kind="TEMPORARY", status="ACTIVE", basis="DOC", renewed_at=at(0)
+    )
+    document = SimpleNamespace(cite_as="DOC", kind="TEMPORARY", duration_minutes=30, renewable=True, statement_about=None)
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def rulebook():
+        return SimpleNamespace(freeze_rules=lambda bank: [document])
+
+    ctx = SimpleNamespace(
+        case_id=1, run=None, city=SimpleNamespace(get_account=nothing), rulebook=rulebook, step=nothing, spawn=asyncio.ensure_future,
+        actions=SimpleNamespace(perform=perform), clock=clock or CityClock(START, START + timedelta(minutes=65), 0.01, time.time() - 0.15),
+    )
+    freezer = Freezer(ctx, None, lambda: SimpleNamespace(arrivals=lambda a: []), lambda: [])
+
+    async def freezes():
+        return [freeze]
+
+    freezer.freezes = freezes
+    return freezer
+
+
+def test_a_report_that_comes_during_a_renewal_confirms_at_once(monkeypatch):
+    sent = []
+
+    async def scenario():
+        renewing = asyncio.Event()
+
+        async def collect(*args, **kwargs):
+            return ["F"], set() if renewing.is_set() else {"POLICE_REPORT"}
+
+        async def renew(freeze, basis):
+            renewing.set()
+            await asyncio.sleep(30)  # the bank takes its time
+
+        async def confirm(freeze, basis, ids, attempt):
+            sent.append(ids)
+            return True
+
+        async def approval(*args):
+            return None
+
+        freezer = waiting_freezer(None)
+        freezer._evidence = SimpleNamespace(collect=collect, account_checked=lambda a: None)
+        freezer._renew, freezer._confirm, freezer._approval, freezer._gather = renew, confirm, approval, lambda *a: None
+        await asyncio.wait_for(freezer._make_permanent("FZ"), 1)
+        freezer._renewing["FZ"].cancel()
+
+    monkeypatch.setattr("app.agent.freezer.confirm_needs", lambda rule, amount: {"POLICE_REPORT"})
+    asyncio.run(scenario())
+    assert sent == [["F"]]
+
+
+@pytest.mark.parametrize(
+    "minutes_left, sent, loose, waits",
+    [(3.5, 1, True, True), (0.5, 1, True, False), (3.5, 0, True, False), (8, 0, True, True), (8, 0, False, False)],
+)
+def test_a_case_stays_open_while_a_confirmation_can_still_arrive(minutes_left, sent, loose, waits):
+    clock = CityClock(START, START + timedelta(minutes=65), 9, time.time() - (65 - minutes_left) * 9)
+    freezer = Freezer(SimpleNamespace(clock=clock), None, None, None)
+    freezer._confirms_sent = sent
+    assert freezer.may_still_confirm(loose) is waits
+
+
 # ------------------------------------------------------------ whose money is it?
 
 

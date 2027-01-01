@@ -3,6 +3,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 from app.agent import store
@@ -38,6 +39,8 @@ class Freezer:
         self._learned: dict[str, Learned] = {}
         self._securing: dict[str, asyncio.Task] = {}
         self._confirming: dict[str, asyncio.Task] = {}
+        self._renewing: dict[str, asyncio.Task] = {}
+        self._confirms_sent = 0
         self.given_up: dict[str, str] = {}  # account -> why
 
     # ------------------------------------------------------------ state
@@ -59,6 +62,12 @@ class Freezer:
 
     def busy(self) -> bool:
         return any(not t.done() for t in [*self._securing.values(), *self._confirming.values()])
+
+    def may_still_confirm(self, loose: bool) -> bool:
+        """A confirmation is under way, or there is time for one. A closed case would lose it."""
+        if self._confirms_sent:
+            return not self._ctx.clock.last_call()
+        return loose and not self._ctx.clock.last_call(CONFIRM_MINUTES)
 
     async def uncovered(self) -> dict[str, int]:
         """Stolen money that sits on an account and isn't frozen yet."""
@@ -237,10 +246,13 @@ class Freezer:
             expires = None
             if result.get("kind") == "TEMPORARY" and duration:
                 expires = (self._ctx.clock.now() + timedelta(minutes=duration)).isoformat()
+            kind = result.get("kind")
+            if result.get("renewed"):  # it may have been confirmed while the bank decided on the renewal
+                kind = (await self._ctx.city.get_freeze(self._ctx.run, result["freeze_id"]))["kind"]
             start = {} if result.get("renewed") else {"active_from": self._ctx.clock.now().isoformat()}
             await db(
                 store.save_freeze, self._ctx.run.instance_id, result["freeze_id"], case_id=self._ctx.case_id,
-                bank_id=bank, account_id=body["account_id"], amount=body["amount"], kind=result.get("kind"),
+                bank_id=bank, account_id=body["account_id"], amount=body["amount"], kind=kind,
                 basis=body["basis"], status="ACTIVE", expires_at=expires,
                 renewed_at=self._ctx.clock.now().isoformat(), **start,
             )  # fmt: skip
@@ -397,8 +409,9 @@ class Freezer:
                 )  # fmt: skip
             self._gather(missing, freeze.account_id, Path(rule, frozenset(needs), freeze.amount), ids)
             if freeze.kind == "TEMPORARY" and self._time_to_renew(freeze, rule.duration_minutes):
-                if rule.renewable is False or not await self._renew(freeze, rule.cite_as):
-                    await asyncio.sleep(self._ctx.clock.real_seconds(2))
+                if rule.renewable is not False:
+                    # Beside this loop: the missing evidence can arrive while the bank still decides on the renewal.
+                    self._start(self._renewing, freeze_id, partial(self._keep_alive, freeze, rule.cite_as))
             await asyncio.sleep(self._ctx.clock.real_seconds(0.5))
 
     def _time_to_renew(self, freeze: Freeze, documented: int | None) -> bool:
@@ -426,7 +439,11 @@ class Freezer:
     async def _confirm(self, freeze: Freeze, basis: str, ids: list[str], attempt: int) -> bool:
         body = {"type": "CONFIRM_FREEZE", "freeze_id": freeze.freeze_id, "basis": basis, "evidence": ids}
         key = f"{self._ctx.case_id}:confirm:{freeze.freeze_id}:{self._next_number()}"
-        action = await self._ctx.actions.perform(key, body)
+        self._confirms_sent += 1
+        try:
+            action = await self._ctx.actions.perform(key, body)
+        finally:
+            self._confirms_sent -= 1
         accepted = action.result["status"] == "ACCEPTED"
         self._last_reason = action.result.get("reason")
         if accepted:
@@ -443,6 +460,10 @@ class Freezer:
             else "A temporary freeze ends by itself if nobody confirms it",
         )  # fmt: skip
         return accepted
+
+    async def _keep_alive(self, freeze: Freeze, basis: str, _: str) -> None:
+        if not await self._renew(freeze, basis):
+            await asyncio.sleep(self._ctx.clock.real_seconds(2))
 
     async def _renew(self, freeze: Freeze, basis: str) -> bool:
         rule = next(

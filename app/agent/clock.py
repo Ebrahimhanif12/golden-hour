@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 LAST_MINUTES = 4
 CLOSING_SECONDS = 20
+LAST_CALL_SECONDS = 8  # closing a case takes this long: two texts and one request
 
 
 def parse(at: str) -> datetime:
@@ -39,6 +40,10 @@ class CityClock:
         At a fast test speed the margin is longer, because writing the closing texts takes real seconds.
         """
         return self.minutes_left() <= max(LAST_MINUTES, CLOSING_SECONDS / self.seconds_per_minute)
+
+    def last_call(self, before: float = 0) -> bool:
+        """Nothing is worth waiting for any more, if it still needs `before` city minutes."""
+        return self.minutes_left() <= before + LAST_CALL_SECONDS / self.seconds_per_minute
 
     async def sleep(self, minutes: float) -> None:
         await asyncio.sleep(self.real_seconds(minutes))

@@ -318,7 +318,10 @@ class TheftCase:
                 urgent=unfinished or loose, amount_frozen=sum(f.amount for f in freezes), money_trail=await self._money_map()
             )
             if self.ctx.clock.closing_time():
-                return
+                if not self.freezer.may_still_confirm(loose):
+                    return
+                await self.ctx.wait_for_change(0.5)
+                continue
             if not unfinished and not freezes:
                 return  # nothing is left that could be saved
             for account_id in uncovered:

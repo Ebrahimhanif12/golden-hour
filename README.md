@@ -97,6 +97,9 @@ when you can. To test a stop in the middle of a run, Suspend and Resume never ha
 
 ## How it works
 
+The reasons behind the main choices, and their trade-offs, are in [docs/design-decisions.md](docs/design-decisions.md).
+The diagrams are in [docs/architecture.md](docs/architecture.md).
+
 | File | Job |
 |---|---|
 | `app/events.py` | `POST /events`: check the key, store the event, answer 200. Decides which run an event belongs to |

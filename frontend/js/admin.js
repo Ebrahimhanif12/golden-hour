@@ -73,9 +73,11 @@ function adminPage() {
       return this.act(`/admin/officers/${encodeURIComponent(officer.id)}/approve`, `${officer.name} can now sign in.`);
     },
     suspendOfficer(officer) {
+      if (!confirm(`Suspend ${officer.name}? They lose access at once.`)) return;
       return this.act(`/admin/officers/${encodeURIComponent(officer.id)}/suspend`, `${officer.name} is suspended.`);
     },
     suspendBank(bank) {
+      if (!confirm(`Suspend ${bank.name}? All its officers lose access at once. The AI keeps working on its cases.`)) return;
       return this.act(`/admin/banks/${bank.bank_id}/suspend`, `The portal of ${bank.name} is closed.`);
     },
     activateBank(bank) {

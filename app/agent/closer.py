@@ -19,7 +19,7 @@ async def close(
         {
             "outcome": outcome, "language": (caller.triage or {}).get("language", "english"),
             "caller_name": caller.customer["name"], "caller_owns_account": caller_owns_account,
-            "facts": facts, "evidence": evidence, "uncertain": uncertainty, "<claims>": caller.text, "</claims>": "",
+            "facts": {k: v for k, v in facts.items() if v}, "evidence": evidence, "uncertain": uncertainty, "<claims>": caller.text, "</claims>": "",
         },
         smart=True,  # a frightened customer reads this, and the small model writes poor Bangla
     )  # fmt: skip

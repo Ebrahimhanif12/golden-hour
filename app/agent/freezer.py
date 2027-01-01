@@ -18,7 +18,10 @@ from app.models import Action, Freeze, Message
 log = logging.getLogger("freezer")
 
 MAX_REFUSALS = 6
-RENEW_BEFORE_MINUTES = 9  # a request takes about 6 city minutes to be decided
+# A temporary freeze can end earlier than its document says, and a request takes about 6 minutes to be decided.
+# Renewing costs nothing, and a freeze that lapses can cost everything, so the renewal starts early.
+RENEW_AFTER_SHARE = 1 / 3
+UNSTATED_LIFETIME = 15.0
 CONFIRM_MINUTES = 3
 HOLDING = ("STARTING", "ACTIVE", "UNDER_REVIEW")
 
@@ -69,6 +72,7 @@ class Freezer:
 
     async def work(self) -> None:
         """Starts whatever has to be done now. Each account and each freeze moves on by itself."""
+        await self._learn_lifetimes()
         for account_id in await self.uncovered():
             self._start(self._securing, account_id, self._secure)
         for freeze in await self.freezes():
@@ -117,7 +121,7 @@ class Freezer:
     async def _amount_to_freeze(self, account_id: str) -> int:
         """Never more than the stolen money traced there, and never more than is free there."""
         amount = self._trail().holdings.get(account_id, 0) - await self.covered(account_id)
-        account = await self._ctx.city.get_account(self._ctx.run, account_id)
+        account = await self._ctx.city.get_account(self._ctx.run, account_id, fresh=True)
         self._evidence.account_checked(account_id)
         if account["view"] == "FULL":
             held = sum(f["amount"] for f in account["freezes"] if f["status"] in HOLDING)
@@ -232,11 +236,12 @@ class Freezer:
             expires = None
             if result.get("kind") == "TEMPORARY" and duration:
                 expires = (self._ctx.clock.now() + timedelta(minutes=duration)).isoformat()
+            start = {} if result.get("renewed") else {"active_from": self._ctx.clock.now().isoformat()}
             await db(
                 store.save_freeze, self._ctx.run.instance_id, result["freeze_id"], case_id=self._ctx.case_id,
                 bank_id=bank, account_id=body["account_id"], amount=body["amount"], kind=result.get("kind"),
                 basis=body["basis"], status="ACTIVE", expires_at=expires,
-                active_from=self._ctx.clock.now().isoformat(),
+                renewed_at=self._ctx.clock.now().isoformat(), **start,
             )  # fmt: skip
         await db(store.update_action, action.id, settled=True)
         verb = "renewed" if result.get("renewed") else "accepted"
@@ -390,10 +395,29 @@ class Freezer:
                     uncertainty="The freeze doesn't count until it is confirmed",
                 )  # fmt: skip
             self._gather(missing, freeze.account_id, Path(rule, frozenset(needs), freeze.amount), ids)
-            if freeze.expires_at and self._ctx.clock.minutes_until(parse(freeze.expires_at)) <= RENEW_BEFORE_MINUTES:
+            if freeze.kind == "TEMPORARY" and self._time_to_renew(freeze, rule.duration_minutes):
                 if rule.renewable is False or not await self._renew(freeze, rule.cite_as):
                     await asyncio.sleep(self._ctx.clock.real_seconds(2))
             await asyncio.sleep(self._ctx.clock.real_seconds(0.5))
+
+    def _time_to_renew(self, freeze: Freeze, documented: int | None) -> bool:
+        real = self._learned.setdefault(freeze.bank_id, Learned()).lifetime
+        lifetime = min(filter(None, (documented, real)), default=UNSTATED_LIFETIME)
+        age = -self._ctx.clock.minutes_until(parse(freeze.renewed_at))
+        return age >= lifetime * RENEW_AFTER_SHARE
+
+    async def _learn_lifetimes(self) -> None:
+        """A freeze that lapsed shows how long this bank really keeps one."""
+        for freeze in await self.freezes():
+            if freeze.status == "LAPSED" and freeze.lapsed_at and freeze.renewed_at:
+                lasted = (parse(freeze.lapsed_at) - parse(freeze.renewed_at)).total_seconds() / 60
+                learned = self._learned.setdefault(freeze.bank_id, Learned())
+                if learned.lifetime is None or lasted < learned.lifetime:
+                    learned.lifetime = lasted
+                    await self._ctx.step(
+                        "ADAPTED", f"A temporary freeze at {freeze.bank_id} lasted {lasted:.0f} minutes, so renewals follow that",
+                        documents=[freeze.basis], reason="What the city does wins over the document",
+                    )  # fmt: skip
 
     _last_reason: str | None = None
 

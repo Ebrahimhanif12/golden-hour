@@ -264,7 +264,9 @@ class Freeze(Base):
     basis: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(20), default="STARTING")
     active_from: Mapped[str | None] = mapped_column(String(40))  # city time
-    expires_at: Mapped[str | None] = mapped_column(String(40))
+    renewed_at: Mapped[str | None] = mapped_column(String(40))
+    lapsed_at: Mapped[str | None] = mapped_column(String(40))
+    expires_at: Mapped[str | None] = mapped_column(String(40))  # by its document; the city may end it earlier
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

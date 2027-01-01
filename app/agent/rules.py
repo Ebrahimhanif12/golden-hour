@@ -85,6 +85,7 @@ class Learned:
     extra_evidence: set[str] = field(default_factory=set)
     limit: int | None = None
     flip_channel: bool = False
+    lifetime: float | None = None  # how many minutes a temporary freeze really lasted
 
 
 @dataclass(frozen=True)

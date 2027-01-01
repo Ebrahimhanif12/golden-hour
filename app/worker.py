@@ -18,7 +18,7 @@ from app.db import session_scope
 from app.documents import read_rule_change, store_rule_change
 from app.events import abandon, store_event
 from app.llm import Llm
-from app.models import Event, Freeze, Message, RunBank, RunInstance, utcnow
+from app.models import Action, Event, Freeze, Message, RunBank, RunInstance, utcnow
 from app.records import record_step
 
 log = logging.getLogger("worker")
@@ -227,6 +227,7 @@ async def on_caller_update(ctx: Context) -> None:
         f"The caller of {event['message_id']} sent {event['info']}",
         result={"text": event["text"], "attachments": event["attachments"]},
         evidence=[event["evidence_id"]],
+        case_id=await asyncio.to_thread(_case_of_message, ctx.run.instance_id, event["message_id"]),
     )
     ctx.workers.agent.on_caller_update(ctx.run, event)
 
@@ -238,15 +239,16 @@ async def on_transfer_seen(ctx: Context) -> None:
         f"{ctx.event['transfer']['dir']} {ctx.event['transfer']['amount']} Tk on {ctx.event['account_id']}",
         result=ctx.event["transfer"],
         evidence=[ctx.event["transfer"]["ref"]],
+        case_id=await asyncio.to_thread(_case_of_action, ctx.run.instance_id, ctx.event["action_id"]),
     )
 
 
 async def on_freeze_lapsed(ctx: Context) -> None:
-    await asyncio.to_thread(_set_freezes, ctx.run.instance_id, [ctx.event["freeze_id"]], "LAPSED")
+    case_id = await asyncio.to_thread(_lapse, ctx.run.instance_id, ctx.event["freeze_id"], ctx.event["at"])
     await ctx.step(
         "FREEZE_LAPSED",
         f"{ctx.event['freeze_id']} on {ctx.event['account_id']} ended: {ctx.event['amount']} Tk is free again",
-        ok=False,
+        ok=False, case_id=case_id, evidence=[ctx.event["freeze_id"]],
     )
     ctx.workers.agent.on_change(ctx.run)
 
@@ -393,6 +395,32 @@ def _save_message(instance_id: int, event: dict[str, Any]) -> None:
                     city_at=event["at"],
                 )
             )
+
+
+def _case_of_message(instance_id: int, message_id: str) -> int | None:
+    with session_scope() as session:
+        return session.scalar(
+            select(Message.case_id).where(Message.run_instance_id == instance_id, Message.message_id == message_id)
+        )
+
+
+def _case_of_action(instance_id: int, action_id: str) -> int | None:
+    with session_scope() as session:
+        return session.scalar(
+            select(Action.case_id).where(Action.run_instance_id == instance_id, Action.action_id == action_id)
+        )
+
+
+def _lapse(instance_id: int, freeze_id: str, city_at: str) -> int | None:
+    """Marks a freeze as ended. Returns its case."""
+    with session_scope() as session:
+        freeze = session.scalar(
+            select(Freeze).where(Freeze.run_instance_id == instance_id, Freeze.freeze_id == freeze_id)
+        )
+        if freeze is None:
+            return None
+        freeze.status, freeze.lapsed_at = "LAPSED", city_at
+        return freeze.case_id
 
 
 def _set_freezes(instance_id: int, freeze_ids: list[str], status: str) -> None:

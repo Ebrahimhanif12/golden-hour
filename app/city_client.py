@@ -140,7 +140,10 @@ class CityClient:
     async def get_transfer(self, run: RunRef, transfer_id: str) -> dict[str, Any]:
         return await self._json("GET", f"/transfers/{transfer_id}", run)
 
-    async def get_account(self, run: RunRef, account_id: str) -> dict[str, Any]:
+    async def get_account(self, run: RunRef, account_id: str, *, fresh: bool = False) -> dict[str, Any]:
+        """`fresh` is for amounts that money depends on: it never uses a lookup from a moment ago."""
+        if fresh:
+            return await self._json("GET", f"/accounts/{account_id}", run)
         key = (run.instance_id, "account", account_id)
         return await self._recent.get(key, lambda: self._json("GET", f"/accounts/{account_id}", run))
 

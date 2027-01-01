@@ -1,6 +1,7 @@
 """The agent's reads and writes. They block: call them through `db`."""
 import asyncio
 from collections.abc import Callable
+from datetime import timezone
 from typing import Any, TypeVar
 
 from sqlalchemy import select, update
@@ -8,9 +9,8 @@ from sqlalchemy import select, update
 from app.agent.clock import CityClock, parse
 from app.db import session_scope
 from app.models import (
-    Action, Case, Correction, Event, Freeze, LlmCall, Message, RunInstance, Statement, utcnow,
+    Action, Case, Correction, Event, Freeze, LlmCall, Message, RunInstance, Statement, Step, utcnow,
 )  # fmt: skip
-from datetime import timezone
 
 T = TypeVar("T")
 
@@ -245,3 +245,20 @@ def corrections_for(case_kind: str, banks: list[str], limit: int = 6) -> list[Co
 
 def mark_closed(case_id: int, **values: Any) -> None:
     update_case(case_id, status="CLOSED", closed_at=utcnow(), urgent=False, **values)
+
+
+def add_correction(case_id: int, text: str, *, user_id: int | None = None, bank_id: str | None = None) -> int:
+    """An officer's correction of a case, with what the case was about, so that a similar one can be recognised."""
+    with session_scope() as session:
+        case = session.get_one(Case, case_id)
+        verdicts = session.scalars(
+            select(Step).where(Step.case_id == case_id, Step.kind.in_(("VERDICT", "RELEASE_VERDICT"))).order_by(Step.id)
+        ).all()
+        decision = f"{verdicts[-1].summary}: {verdicts[-1].reason}" if verdicts else ""
+        correction = Correction(
+            case_id=case_id, bank_id=bank_id, user_id=user_id, case_kind=case.kind or "OTHER", correction=text,
+            situation=case.title, decision=f"Closed as {case.outcome}. {decision}".strip(),
+        )  # fmt: skip
+        session.add(correction)
+        session.flush()
+        return correction.id

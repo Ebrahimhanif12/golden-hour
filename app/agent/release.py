@@ -50,13 +50,15 @@ class ReleaseCase:
                 doubts.append(verdict.uncertainty)
         outcome = "RELEASED" if released and not refused else "RELEASE_REFUSED"
         keys = ("freeze_id", "amount")
+        await self.ctx.update(amount_frozen=sum(f["amount"] for f in refused))
         await closer.close(
             self.ctx, outcome, caller,
             {
                 "what_happened": reasons,
                 "released": [{k: f[k] for k in keys} for f in released],
                 "still_frozen": [{k: f[k] for k in keys} for f in refused],
-                "what_the_caller_can_do": "Show the bank papers that prove where the money came from",
+                "what_the_caller_can_do": "Show the bank papers that prove where the money came from"
+                if refused else "Nothing more: the money can be used again",
             },
             list(dict.fromkeys(evidence)), caller_owns_account=owns_all,
             uncertainty="; ".join(filter(None, doubts)) or None,

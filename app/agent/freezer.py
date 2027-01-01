@@ -21,6 +21,7 @@ MAX_REFUSALS = 6
 # A temporary freeze can end earlier than its document says, and a request takes about 6 minutes to be decided.
 # Renewing costs nothing, and a freeze that lapses can cost everything, so the renewal starts early.
 RENEW_AFTER_SHARE = 1 / 3
+SAFE_SHARE = 0.6  # of its documented time, a freeze is taken to last this long for sure
 UNSTATED_LIFETIME = 15.0
 CONFIRM_MINUTES = 3
 HOLDING = ("STARTING", "ACTIVE", "UNDER_REVIEW")
@@ -404,7 +405,8 @@ class Freezer:
         real = self._learned.setdefault(freeze.bank_id, Learned()).lifetime
         lifetime = min(filter(None, (documented, real)), default=UNSTATED_LIFETIME)
         age = -self._ctx.clock.minutes_until(parse(freeze.renewed_at))
-        return age >= lifetime * RENEW_AFTER_SHARE
+        lasts_to_the_end = age + self._ctx.clock.minutes_left() < lifetime * SAFE_SHARE
+        return age >= lifetime * RENEW_AFTER_SHARE and not lasts_to_the_end
 
     async def _learn_lifetimes(self) -> None:
         """A freeze that lapsed shows how long this bank really keeps one."""

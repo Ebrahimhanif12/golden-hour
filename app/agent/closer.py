@@ -33,6 +33,10 @@ async def close(
     await db(store.mark_closed, ctx.case_id, outcome=outcome, evidence=evidence, **texts.model_dump())
     await ctx.step(
         "CASE_CLOSED", f"Closed as {outcome}", result=texts.model_dump(), evidence=evidence, uncertainty=uncertainty,
-        reason=str(facts.get("what_happened")) if not isinstance(facts.get("what_happened"), list)
-        else " ".join(facts["what_happened"]),
+        reason=_reason(facts),
     )  # fmt: skip
+
+
+def _reason(facts: dict[str, Any]) -> str:
+    reasons = (facts.get("for_the_bank_only") or {}).get("reasons") or facts["what_happened"]
+    return " ".join(reasons) if isinstance(reasons, list) else reasons

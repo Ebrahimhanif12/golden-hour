@@ -3,8 +3,7 @@
 One service for the banks of Byte City. It receives events, investigates where stolen money went, asks the right
 bank to act, and keeps a record of every step and its reason.
 
-Phase 1 is the foundation: event intake, runs, bank connections, recovery after a restart, and the bank documents.
-The case agent and the portal API come next.
+The portal API and the front end come next.
 
 ## Run it
 
@@ -52,6 +51,33 @@ key in `.env` as `CITY_KEY`. For the Evaluator, change `CITY_URL` and `CITY_KEY`
 | `app/llm.py` | The model, and the cost of each call |
 | `app/records.py`, `app/privacy.py` | Steps and logs, without phone numbers |
 | `app/models.py`, `app/db.py`, `app/config.py` | Tables, sessions, settings |
+
+### The case agent
+
+| File in `app/agent/` | Job | LLM |
+|---|---|---|
+| `dispatcher.py` | Hands each event to its case. Every case runs in its own task and never blocks another | |
+| `triage.py` | What does the writer want, and does it belong to an open case? | small |
+| `investigate.py` | A theft report from start to end | |
+| `tracer.py` | Follows the money by bookkeeping, to the exact stolen amount on each account | |
+| `profile.py` | Turns bank records into the facts that matter for a judgement | |
+| `rules.py` | Which document allows a freeze now, and what it needs for this amount | |
+| `evidence.py`, `freezer.py` | Gather that evidence, request, adapt to refusals, renew and confirm | small, for police reports |
+| `release.py` | Checks who asks and where the money came from, then releases or refuses | large |
+| `answers.py` | Answers questions from the bank's documents and notices | small |
+| `closer.py` | Closes a case. Code decides the outcome, the LLM writes the two texts | large |
+| `actions.py` | Saves each action before it is sent, so a crash or a timeout can't lose or repeat it | |
+| `schemas.py` | Every prompt, and the shape of every answer | |
+
+- **The LLM judges, code acts.** The LLM says whether a payment was theft and whether a receiver is honest. Amounts,
+  accounts, documents, limits and deadlines come from code, so a persuasive message can't change them.
+- **Never on a claim alone.** Every freeze request carries the transfer that brought the money to that account.
+- **The API wins over a document.** A refusal changes the next request, and a freeze that ends early changes the renewals.
+- **A case with a freeze stays open** until 4 city minutes before the end, because a closed case can't confirm a freeze
+  when a bank changes its rule.
+- **Officer corrections** are shown to the LLM in later cases of the same kind, and the case records which one it used.
+
+### The foundation
 
 - **The events table is the queue.** An event is stored before the city gets its 200, so a crash loses nothing.
 - **A run is not its `run_id`.** A new Test Runner starts again at R-1. An unknown bank token shows that it is a new run.

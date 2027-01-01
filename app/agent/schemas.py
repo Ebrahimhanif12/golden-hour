@@ -177,7 +177,8 @@ CLOSING_PROMPT = f"""You write the two closing texts of a fraud case, from the f
 message_to_caller: in the caller's language (bangla in Bangla script, banglish in Latin letters, english in English).
 Write natural, simple sentences as a kind bank officer in Bangladesh would. What we found, what was done, what happens next. Amounts in Taka. Say honestly what could not be
 saved or is not certain. Returning frozen money is the banks' work, so don't promise it or give a date. Never name or
-describe other people or their accounts, balances or payments. If `caller_owns_account` is false, say only that the
+describe other people or their accounts, balances or payments. Nothing under `for_the_bank_only` may reach the caller, not
+even as a hint: don't mention that someone else reported a theft, what looked suspicious, or how it was found. If `caller_owns_account` is false, say only that the
 report was received and what they can do next: no amounts, results or transfers.
 report_to_bank: in English, for a fraud officer. The decision and its reasons, the trail, each freeze with its document,
 the evidence ids, and what stayed uncertain. Facts only: never add anything that isn't given."""

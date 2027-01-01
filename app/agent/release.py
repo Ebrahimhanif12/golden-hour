@@ -54,7 +54,9 @@ class ReleaseCase:
         await closer.close(
             self.ctx, outcome, caller,
             {
-                "what_happened": reasons,
+                "what_happened": "The bank's records don't confirm where the caller says the money came from" if refused
+                else "The bank's records confirm where the caller says the money came from",
+                "for_the_bank_only": {"reasons": reasons},
                 "released": [{k: f[k] for k in keys} for f in released],
                 "still_frozen": [{k: f[k] for k in keys} for f in refused],
                 "what_the_caller_can_do": "Show the bank papers that prove where the money came from"

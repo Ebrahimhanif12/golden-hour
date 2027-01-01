@@ -82,7 +82,8 @@
           <template x-for="(name, id) in BANK_NAMES" :key="id"><option :value="id" x-text="name"></option></template>
         </select>
         <label class="flex items-center gap-2 text-sm font-medium">
-          <input type="checkbox" class="size-4 accent-urgent" x-model="failuresOnly"> Failures only
+          <input type="checkbox" class="size-4 accent-urgent" x-model="failuresOnly">
+          <span x-text="'Failures only (' + failureCount + ')'"></span>
         </label>
         <refresh-note of="activity" class="sm:ml-auto"></refresh-note>
       </div>
@@ -96,8 +97,8 @@
             <template x-for="(item, index) in visibleActivity" :key="index">
               <tr :class="!item.ok && 'bg-urgent-tint'">
                 <td class="whitespace-nowrap text-muted" x-text="formatTime(item.time)"></td>
-                <td x-text="item.run_id"></td>
-                <td class="whitespace-nowrap" x-text="item.bank_id ? bankName(item.bank_id) : 'All banks'"></td>
+                <td class="whitespace-nowrap" x-text="item.run_id"></td>
+                <td class="whitespace-nowrap" x-text="item.bank_id ? bankName(item.bank_id) : 'No single bank'"></td>
                 <td class="whitespace-nowrap font-medium" x-text="humanize(item.kind)"></td>
                 <td><span :class="item.ok ? 'badge-good' : 'badge bg-urgent text-white'" x-text="item.ok ? 'OK' : 'Failed'"></span></td>
                 <td class="min-w-64" x-text="item.detail"></td>
@@ -116,10 +117,12 @@
       <load-state of="costs"></load-state>
       <div class="grid items-start gap-4 lg:grid-cols-3" x-show="costs.loaded">
         <div class="rounded-lg bg-navy p-6 text-white">
-          <p class="text-white/80">Total for all cases</p>
-          <p class="mt-1 text-5xl font-semibold" x-text="formatUsd(costs.data.total_usd, costs.data.total_usd < 1 ? 4 : 2)"></p>
+          <p class="text-white/80">Total LLM cost</p>
+          <p class="mt-1 text-5xl font-semibold" x-text="formatUsd(totalCost, totalCost < 1 ? 4 : 2)"></p>
           <p class="mt-3 text-sm text-white/80"
-            x-text="costs.data.cases.length ? formatUsd(costs.data.total_usd / costs.data.cases.length) + ' per case, ' + costs.data.cases.length + ' cases' : 'No cases yet'"></p>
+            x-text="costs.data.cases.length ? 'Cases: ' + formatUsd(costs.data.total_usd) + ', ' + formatUsd(costs.data.total_usd / costs.data.cases.length) + ' per case, ' + costs.data.cases.length + ' cases' : 'No cases yet'"></p>
+          <p class="mt-1 text-sm text-white/80" x-show="costs.data.other_usd"
+            x-text="'Outside cases, such as reading the bank documents: ' + formatUsd(costs.data.other_usd)"></p>
         </div>
         <div class="panel overflow-x-auto lg:col-span-2">
           <p class="empty" x-show="!costs.data.cases.length">No case has used the LLM yet.</p>

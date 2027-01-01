@@ -63,6 +63,29 @@ case with several banks:
 `app/portal/visibility.py` does this on the server. Names are found by exact match, so a name that someone spelled
 differently in free text can stay visible.
 
+## Optional tasks, and how to check them
+
+Sign in as the admin to see every case, or as an officer to see what one bank may see. To look at the pages without a
+run, open the first page with `?mock=1`: it uses made-up data, offers test logins, and never talks to the server.
+
+| Task | Where to check it |
+|---|---|
+| **Linked cases** | A case page shows "Linked cases" under its header when two cases share an account or payment, with a step "Cases linked". The link works both ways. An officer only sees links to cases of their own bank |
+| **Money map** | "Where the money went" on a case page. Green is frozen money. The same transfers are in a table below it |
+| **Officer corrections** | As an officer, open a case and press "Mark this decision as wrong" under a step. The note appears at the step and under "Officer corrections". Later cases of the same kind get it as advice, and a step "Correction used" appears when the system applied it |
+| **Private logs** | Phone numbers are replaced by `[phone hidden]` before anything is written. Check the steps of a case, Admin > Activity, and the log of the service. The code is `app/privacy.py`, and the tests are in `tests/` |
+
+## Stop and restart the backend
+
+- **On Render**: open the web service, then Manual Deploy > Restart service. To stop it completely, use Settings >
+  Suspend, and later Resume.
+- **On your own computer**: Ctrl+C, then the same start command. With Docker: `docker compose restart`.
+
+Nothing is lost. Events and actions are saved in the database before they are handled or sent. After a start the service
+reads the whole inbox of each active run, adds the events it missed, and continues its open cases. Check `/health`:
+`events_pending` goes back to 0. Render may start the new process before it stops the old one, so restart between runs
+when you can. To test a stop in the middle of a run, Suspend and Resume never have two processes at work.
+
 ## The bank documents
 
 ```powershell

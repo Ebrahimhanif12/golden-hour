@@ -35,18 +35,33 @@
           <span class="badge-unsure" x-show="item.unsure">UNSURE</span>
         </div>
         <h1 class="mt-1 text-2xl font-semibold sm:text-3xl" x-text="item.title"></h1>
-        <p class="mt-1 text-lg" x-text="humanize(item.outcome) || 'Not decided yet'"></p>
+        <p class="mt-1 text-lg">
+          <span class="font-semibold" x-text="humanize(item.outcome) || 'Not decided yet'"></span>
+          <span class="text-muted" x-show="OUTCOME_MEANING[item.outcome]" x-text="OUTCOME_MEANING[item.outcome]"></span>
+        </p>
 
         <dl class="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-line pt-4 sm:grid-cols-3 lg:grid-cols-5">
           <div><dt class="text-sm text-muted">Amount</dt><dd class="text-xl font-semibold" x-text="formatMoney(item.amount)"></dd></div>
-          <div><dt class="text-sm text-muted">Frozen</dt><dd class="text-xl font-semibold" :class="frozenTotal && 'text-frozen'" x-text="formatMoney(frozenTotal)"></dd></div>
+          <div x-show="item.money_trail?.length"><dt class="text-sm text-muted">Frozen</dt><dd class="text-xl font-semibold" :class="frozenTotal && 'text-frozen'" x-text="formatMoney(frozenTotal)"></dd></div>
           <div><dt class="text-sm text-muted">LLM cost</dt><dd class="text-xl font-semibold" x-text="formatUsd(item.cost_usd)"></dd></div>
           <div><dt class="text-sm text-muted">Banks</dt><dd class="font-medium" x-text="(item.banks ?? []).map(bankName).join(', ')"></dd></div>
           <div><dt class="text-sm text-muted">Run</dt><dd class="font-medium" x-text="item.run_id"></dd></div>
         </dl>
 
+        <div class="mt-4 border-t border-line pt-4" x-show="decision">
+          <h2 class="text-sm text-muted">Why</h2>
+          <p class="font-medium" x-text="decision?.summary"></p>
+          <p class="mt-1 max-w-prose text-sm" :class="!whyOpen && 'line-clamp-3'" x-text="decision?.reason"></p>
+          <button type="button" class="link mt-1 text-sm" x-show="(decision?.reason ?? '').length + (decision?.uncertainty ?? '').length > 220"
+            :aria-expanded="whyOpen" @click="whyOpen = !whyOpen" x-text="whyOpen ? 'Show less' : 'Show the full reason'"></button>
+          <p class="mt-2 max-w-prose text-sm" x-show="decision?.uncertainty">
+            <span class="badge-unsure">Doubts and counterpoints</span>
+            <span :class="!whyOpen && 'line-clamp-2'" class="mt-1" x-text="decision?.uncertainty"></span>
+          </p>
+        </div>
+
         <p class="mt-4 rounded-md bg-action-tint px-3 py-2 text-sm" x-show="item.linked_case_ids?.length">
-          <span class="font-medium">Money went to the same account in:</span>
+          <span class="font-medium">Linked cases, about the same account or payment:</span>
           <template x-for="id in item.linked_case_ids ?? []" :key="id">
             <a class="link ml-2" :href="caseUrl(id)" x-text="id"></a>
           </template>
@@ -58,6 +73,7 @@
           <h2 class="panel-title">Where the money went</h2>
           <p class="text-sm text-muted" x-show="item.money_trail?.length">
             <span class="font-semibold text-frozen">Green</span> is frozen. A thicker arrow is a larger amount.
+            <span class="sm:hidden">Swipe the map sideways to see all of it.</span>
           </p>
         </div>
         <p class="text-muted" x-show="!item.money_trail?.length">No transfers are recorded for this case.</p>

@@ -3,6 +3,8 @@
 const caseUser = requireUser("admin", "officer");
 const CASE_ID = new URLSearchParams(location.search).get("id") ?? "";
 
+const DECISION_KINDS = ["verdict", "release_verdict", "decision"];
+
 function casePage() {
   return {
     caseId: CASE_ID,
@@ -10,6 +12,7 @@ function casePage() {
     homeUrl: caseUser ? session.homePage(caseUser) + "#cases" : "",
     canCorrect: caseUser?.role === "officer",
     drawnTrail: "",
+    whyOpen: false,
 
     // The open "mark as wrong" form. Kept outside the record, so a refresh never wipes it.
     correction: { stepId: null, note: "" },
@@ -41,6 +44,11 @@ function casePage() {
 
     get frozenTotal() {
       return (this.item.money_trail ?? []).reduce((sum, { frozen_amount }) => sum + Number(frozen_amount ?? 0), 0);
+    },
+
+    /** The newest judgement: it says in one place why the case went the way it did. */
+    get decision() {
+      return (this.item.steps ?? []).findLast((step) => DECISION_KINDS.includes(step.kind) && step.reason);
     },
 
     get unsureSteps() {

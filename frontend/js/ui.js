@@ -26,9 +26,13 @@ function formatUsd(amount, digits = 4) {
   return `$${Number(amount ?? 0).toFixed(digits)}`;
 }
 
-/** Shows ISO dates in local time. Anything else (such as a city clock "23:10") stays as sent. */
+/**
+ * Shows ISO dates in local time. Anything else (such as a city clock "23:10") stays as sent.
+ * Byte City's own times end in +06:00. They keep the city's clock in every browser, so they match the texts of a case.
+ */
 function formatTime(value) {
   if (!value) return "";
+  if (/T.*\+06:00$/.test(value)) value = value.slice(0, 19);
   const date = new Date(value);
   const isIsoDate = /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(date.getTime());
   if (!isIsoDate) return String(value);
@@ -46,8 +50,20 @@ const WAITING_WORDS = /\b(pending|wait|await)/i;
 const BAD_WORDS = /\b(reject|refus|fail|error|denied|timeout|timed out|suspend|expired)/i;
 const GOOD_WORDS = /\b(accept|approv|confirm|active|success|frozen|ok\b|done|released|verified)/i;
 
+/** What each outcome means, for someone who doesn't know the city's words. */
+const OUTCOME_MEANING = {
+  recovered: "All the stolen money is frozen.",
+  partial: "Part of the stolen money is frozen.",
+  lost: "None of the stolen money could be saved.",
+  rejected: "Not a theft, or not a request to act on.",
+  duplicate: "Another case already covers this payment.",
+  released: "The freeze was wrong, so it was lifted.",
+  release_refused: "The freeze stays.",
+};
+
 /** Picks a badge colour for a status or result word that the backend sent. */
 function toneClass(value) {
+  if (String(value ?? "").startsWith("“")) return ""; // a caller's own words are not a status
   if (WAITING_WORDS.test(value)) return "badge-plain";
   if (BAD_WORDS.test(value)) return "badge-bad";
   if (GOOD_WORDS.test(value)) return "badge-good";

@@ -50,6 +50,15 @@ function adminPage() {
         .sort((a, b) => String(b.time).localeCompare(String(a.time)));
     },
 
+    get failureCount() {
+      return this.activity.data.filter((item) => !item.ok).length;
+    },
+
+    /** Everything we paid for, also work that belongs to no case, such as reading the bank documents. */
+    get totalCost() {
+      return this.costs.data.total_usd + (this.costs.data.other_usd ?? 0);
+    },
+
     get costsByAmount() {
       return [...this.costs.data.cases].sort((a, b) => b.cost_usd - a.cost_usd);
     },

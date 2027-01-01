@@ -1,9 +1,9 @@
-"""Tests use their own empty database and a city that lives in memory."""
+"""Tests use their own empty database (or TEST_DATABASE_URL, which they EMPTY) and a city that lives in memory."""
 import os
 import tempfile
 
 os.environ.update(
-    DATABASE_URL=f"sqlite:///{tempfile.mkdtemp()}/test.db",
+    DATABASE_URL=os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tempfile.mkdtemp()}/test.db",
     CITY_KEY="test-key",
     CITY_URL="http://city.test",
     ENV_LABEL="TEST",

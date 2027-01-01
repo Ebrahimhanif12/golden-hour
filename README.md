@@ -66,7 +66,8 @@ differently in free text can stay visible.
 ## Optional tasks, and how to check them
 
 Sign in as the admin to see every case, or as an officer to see what one bank may see. To look at the pages without a
-run, open the first page with `?mock=1`: it uses made-up data, offers test logins, and never talks to the server.
+run, open the first page with `?mock=1`: it uses made-up data, offers test logins, and never talks to the server. Hiding
+other banks' accounts happens on the server, so check that with a real officer account, not in mock mode.
 
 | Task | Where to check it |
 |---|---|

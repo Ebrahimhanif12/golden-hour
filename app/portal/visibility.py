@@ -67,9 +67,9 @@ def customers(session: Session, instance_ids: Iterable[int]) -> dict[int, dict[s
 
 
 class Mask:
-    """Hides the accounts and customers of other banks in one case."""
+    """Hides the accounts and customers of other banks in one case. `victims_bank` is where the money left."""
 
-    def __init__(self, viewer: Viewer, names: dict[str, set[str]]):
+    def __init__(self, viewer: Viewer, names: dict[str, set[str]], victims_bank: str | None = None):
         self._bank = viewer.bank_id
         self._labels: dict[str, str] = {}
         self._names: list[tuple[re.Pattern[str], str]] = []
@@ -78,7 +78,8 @@ class Mask:
         own = {part.lower() for name in names.get(self._bank, ()) for part in [name, *name.split()]}
         full: dict[str, str] = {}
         parts: dict[str, str] = {}
-        for bank, people in names.items():
+        # Someone with accounts at two banks is named after the one that this case is about.
+        for bank, people in sorted(names.items(), key=lambda item: item[0] == victims_bank):
             for name in people:
                 if bank == self._bank or name.lower() in own:
                     continue
@@ -104,7 +105,7 @@ class Mask:
         text = _ACCOUNT.sub(lambda match: self.account(match.group()), text)
         for pattern, replacement in self._names:
             text = pattern.sub(replacement, text)
-        return text
+        return text[:1].upper() + text[1:]
 
     def concerns_only_others(self, text: str) -> bool:
         banks = {account_bank(a) for a in _ACCOUNT.findall(text)}

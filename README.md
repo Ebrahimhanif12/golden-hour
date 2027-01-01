@@ -3,7 +3,7 @@
 One service for the banks of Byte City. It receives events, investigates where stolen money went, asks the right
 bank to act, and keeps a record of every step and its reason.
 
-The portal API and the front end come next.
+The front end in `frontend/` is served at `/`, and its JSON API is under `/api`.
 
 ## Run it
 
@@ -32,6 +32,37 @@ with the same command: it catches up by itself.
 Register `http://host.docker.internal:8000/events` on the Test Runner's dashboard, <http://localhost:12027>, and put the
 key in `.env` as `CITY_KEY`. For the Evaluator, change `CITY_URL` and `CITY_KEY`, and set `ENV_LABEL=EVAL`.
 
+## Deploy on Render
+
+1. **Postgres**: New > Postgres, region Singapore, version 16. Copy its *Internal* Database URL.
+2. **Web service**: New > Web Service, this repository, branch `main`, language Docker, region Singapore, instance type
+   Starter, health check path `/health`, one instance. Render sets `PORT`.
+3. **Environment**: every variable of `.env.example`. `CITY_URL` must be an address that Render can reach. The Test
+   Runner on your own computer (`localhost`) is not, so it needs a public tunnel.
+4. Register `https://<service>.onrender.com/events` on the dashboard. `/health` shows when all documents are read.
+
+For the Evaluator, change `CITY_URL`, `CITY_KEY` and `ENV_LABEL=EVAL`. Don't deploy during a run: for a moment the old and
+the new process would both work on it.
+
+## The portal
+
+The admin comes from `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Officers sign up on the first page, and the admin approves them.
+Suspending a bank or an officer works at the next request, and never stops the agent.
+
+An officer sees a case only if a customer wrote to their bank, the money passed through it, or we froze money there. In a
+case with several banks:
+
+| | The bank it is about | Other banks in the case |
+|---|---|---|
+| Path of the money, amounts, decisions | yes | yes |
+| Account ids and customer names | yes | no: "NEON account 1", "a customer of NEON" |
+| Reasons and evidence of a step at one bank | yes | no, only that it happened and how it ended |
+| The caller's words, and our message to them | the bank they wrote to | no |
+| Everyday payments on a watched account | yes | no |
+
+`app/portal/visibility.py` does this on the server. Names are found by exact match, so a name that someone spelled
+differently in free text can stay visible.
+
 ## The bank documents
 
 ```powershell
@@ -51,6 +82,7 @@ key in `.env` as `CITY_KEY`. For the Evaluator, change `CITY_URL` and `CITY_KEY`
 | `app/llm.py` | The model, and the cost of each call |
 | `app/records.py`, `app/privacy.py` | Steps and logs, without phone numbers |
 | `app/models.py`, `app/db.py`, `app/config.py` | Tables, sessions, settings |
+| `app/portal/` | The front end's API: `security.py` (sign-in), `visibility.py` (what a bank may see), and the endpoints |
 
 ### The case agent
 

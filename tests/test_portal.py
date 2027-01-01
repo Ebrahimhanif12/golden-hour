@@ -79,7 +79,7 @@ def world():
         )
         session.add_all([theft, question])
         session.flush()
-        for account, bank, owner in [("BC-1111", "BCB", "Amina Sultana"), ("NB-2222", "NEON", "Kamal Uddin"), ("DW-3333", "DOEL", "Lipi Akter")]:
+        for account, bank, owner in [("BC-1111", "BCB", "Amina Sultana"), ("NB-2222", "NEON", "Kamal Uddin"), ("DW-3333", "DOEL", "Lipi Akter"), ("OH-5555", "OHB", "Amina Sultana")]:
             session.add(ApiCall(
                 run_instance_id=instance, method="GET", path=f"/v1/runs/R-1/accounts/{account}", status=200, duration_ms=1,
                 response={"account_id": account, "bank": bank, "owner": owner},
@@ -89,6 +89,8 @@ def world():
 
         step(kind="MESSAGE_FILED", bank_id="BCB", summary="Opened case", result={"message_id": "MSG-1", "text": "amar taka nai"})
         step(kind="ASKED_CALLER", summary="Asked", request={"message_id": "MSG-1"}, result={"status": "AVAILABLE", "text": "my secret story"})
+        step(kind="CALLER_UPDATE", summary="The caller of MSG-1 sent POLICE_REPORT", result={"text": "my GD copy"})
+        step(kind="CALLER_UPDATE", summary="Nobody knows who wrote this", result={"text": "unclear origin"})
         step(kind="VERDICT", summary="Theft (95% sure)", reason="Kamal Uddin never dealt with Amina", evidence=["NB-2222", "TX-1"])
         step(kind="FREEZE_REJECTED", bank_id="DOEL", summary="Refused on DW-3333", ok=False, reason="Lipi earns 500 a month",
              evidence=["TX-2"], uncertainty="Lipi may be honest", result={"status": "REJECTED", "reason": "EVIDENCE_MISSING"})  # fmt: skip
@@ -207,7 +209,7 @@ def test_an_officer_sees_only_cases_of_their_bank(client, admin, officer, world)
 def test_other_banks_customers_stay_hidden(client, officer, world):
     answer = client.get(f"/api/cases/{world['theft']}", headers=officer("NEON"))
     case = answer.json()
-    for secret in ("BC-1111", "DW-3333", "Amina", "Sultana", "Lipi", "Akter", "amar taka", "secret story", "earns", "honest", "41 Tk"):
+    for secret in ("BC-1111", "DW-3333", "Amina", "Sultana", "Lipi", "Akter", "amar taka", "secret story", "earns", "honest", "41 Tk", "GD copy", "unclear origin"):
         assert secret not in answer.text, secret
     assert "Kamal Uddin" in case["bank_report"]
     assert [(t["from_account"], t["to_account"]) for t in case["money_trail"]] == [("BCB account 1", "NB-2222"), ("NB-2222", "DOEL account 1")]
@@ -220,18 +222,18 @@ def test_other_banks_customers_stay_hidden(client, officer, world):
 
 def test_the_callers_bank_reads_its_customers_words(client, officer, world):
     answer = client.get(f"/api/cases/{world['theft']}", headers=officer("BCB"))
-    assert "amar taka nai" in answer.text and "my secret story" in answer.text and "Dear Amina" in answer.text
+    assert "amar taka nai" in answer.text and "my secret story" in answer.text and "my GD copy" in answer.text and "Dear Amina" in answer.text
     assert "Kamal" not in answer.text and "NB-2222" not in answer.text
 
 
 def test_the_admin_sees_everything(client, admin, world):
     case = client.get(f"/api/cases/{world['theft']}", headers=admin).json()
-    assert case["cost_usd"] == 0.25 and case["banks"] == ["BCB", "DOEL", "NEON"] and len(case["steps"]) == 5
+    assert case["cost_usd"] == 0.25 and case["banks"] == ["BCB", "DOEL", "NEON"] and len(case["steps"]) == 7
     assert "Lipi Akter" in case["bank_report"]
 
 
 def test_the_list_hides_names_too(client, officer, world):
-    assert [c["title"] for c in client.get("/api/cases", headers=officer("DOEL")).json()] == ["a customer of BCB lost 900 Tk from BCB account 1"]
+    assert [c["title"] for c in client.get("/api/cases", headers=officer("DOEL")).json()] == ["A customer of BCB lost 900 Tk from BCB account 1"]
 
 
 def test_freezes_belong_to_one_bank(client, admin, officer, world):

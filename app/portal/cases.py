@@ -1,4 +1,5 @@
 """Cases, freezes and officer corrections, each cut down to what the viewer's bank may see."""
+import re
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
@@ -17,6 +18,7 @@ from app.portal.visibility import Mask, account_bank, customers, for_others, may
 router = APIRouter(prefix="/api", tags=["cases"])
 
 MAX_QUOTE = 600
+_MESSAGE_ID = re.compile(r"\bMSG-\w+")
 
 
 class CorrectionIn(BaseModel):
@@ -79,6 +81,10 @@ def _summary(case: Case, run_id: str, banks: list[str], mask: Mask) -> dict[str,
     }  # fmt: skip
 
 
+def _mask(case: Case, viewer: Viewer, names: dict[int, dict[str, set[str]]]) -> Mask:
+    return Mask(viewer, names.get(case.run_instance_id, {}), case.money_trail[0]["from_bank"] if case.money_trail else None)
+
+
 @router.get("/cases")
 def list_cases(viewer: SignedIn) -> list[dict[str, Any]]:
     with session_scope() as session:
@@ -86,7 +92,7 @@ def list_cases(viewer: SignedIn) -> list[dict[str, Any]]:
         extra = _extra_banks(session, [case.id for case, _ in rows])
         names = customers(session, {case.run_instance_id for case, _ in rows}) if viewer.bank_id else {}
         return [
-            _summary(case, run_id, _banks_of(case, extra[case.id]), Mask(viewer, names.get(case.run_instance_id, {})))
+            _summary(case, run_id, _banks_of(case, extra[case.id]), _mask(case, viewer, names))
             for case, run_id in rows
         ]
 
@@ -96,7 +102,7 @@ def get_case(case_id: str, viewer: SignedIn) -> dict[str, Any]:
     with session_scope() as session:
         case, run_id = _find(session, viewer, case_id)
         names = customers(session, {case.run_instance_id}) if viewer.bank_id else {}
-        mask = Mask(viewer, names.get(case.run_instance_id, {}))
+        mask = _mask(case, viewer, names)
         messages = session.scalars(select(Message).where(Message.case_id == case.id).order_by(Message.id)).all()
         written_to = {m.message_id: m.bank_id for m in messages}
         first_bank = messages[0].bank_id if messages else None
@@ -138,15 +144,18 @@ def _step(step: Step, viewer: Viewer, mask: Mask, written_to: dict[str, str]) ->
     """One step as this viewer may see it. None: not for them."""
     if step.kind == "TRANSFER_SEEN" and mask.concerns_only_others(step.summary):
         return None
-    message_id = (step.request or {}).get("message_id") or (step.result or {}).get("message_id")
+    named = _MESSAGE_ID.search(step.summary)
+    message_id = (step.request or {}).get("message_id") or (step.result or {}).get("message_id") or (named and named.group())
     bank = written_to.get(message_id, step.bank_id) if message_id else step.bank_id
     foreign = viewer.bank_id is not None and bank is not None and bank != viewer.bank_id
+    # A caller's words are shown only if it is certain that they wrote to this bank.
+    quote = viewer.bank_id is None or bank == viewer.bank_id
     return {
         "id": step.id,
         "time": step.city_at or iso(step.created_at),
         "kind": step.kind.lower(),
         "summary": mask.text(step.summary),
-        "result": _result(step, quote=not foreign, mask=mask),
+        "result": _result(step, quote=quote, mask=mask),
         "reason": for_others(bank) if foreign else mask.text(step.reason),
         "documents": step.documents or [],
         "evidence": [] if foreign else [mask.account(e) for e in step.evidence or []],

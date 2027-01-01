@@ -16,7 +16,8 @@ _is_sqlite = settings.database_url.startswith("sqlite")
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,
-    connect_args={"check_same_thread": False, "timeout": 30} if _is_sqlite else {},
+    # Cases, records and the portal's readers work at the same time, each in its own thread.
+    **({"connect_args": {"check_same_thread": False, "timeout": 30}} if _is_sqlite else {"pool_size": 10, "max_overflow": 20}),
 )
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
 

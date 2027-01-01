@@ -145,7 +145,8 @@ class CaseActions:
             if newest["status"] != "PENDING":
                 wanted = ("status", "freeze_id", "kind", "renewed", "reason")
                 action.result = {k: newest[k] for k in wanted if newest.get(k) is not None}
-                await db(store.update_action, action.id, result=action.result)
+                action.ready_at = newest["sent_at"]  # the earliest it can have been decided
+                await db(store.update_action, action.id, result=action.result, ready_at=action.ready_at)
                 return True
             await self._clock.sleep(1)
 

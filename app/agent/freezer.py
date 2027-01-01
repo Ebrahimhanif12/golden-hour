@@ -41,6 +41,8 @@ class Freezer:
         self._confirming: dict[str, asyncio.Task] = {}
         self._renewing: dict[str, asyncio.Task] = {}
         self._confirms_sent = 0
+        self._settling = asyncio.Lock()
+        self._settled: set[int] = set()
         self.given_up: dict[str, str] = {}  # account -> why
 
     # ------------------------------------------------------------ state
@@ -239,22 +241,31 @@ class Freezer:
         return f"{self._ctx.clock.now():%H%M%S}-{self._numbers}"
 
     async def _settle(self, action: Action, bank: str, duration: int | None) -> None:
-        """Writes the bank's answer into our records."""
+        """Writes the bank's answer into our records, once, even if two tasks waited for it."""
+        async with self._settling:
+            if action.id not in self._settled:
+                await self._write_answer(action, bank, duration)
+                self._settled.add(action.id)
+
+    async def _write_answer(self, action: Action, bank: str, duration: int | None) -> None:
+        # After a restart we may hear of an answer late, but the freeze runs since the bank decided.
+        now = self._ctx.clock.now()
+        decided = min(now, parse(action.ready_at)) if action.ready_at else now
         result, body = action.result, action.body
         accepted = result["status"] == "ACCEPTED"
         if accepted:
             expires = None
             if result.get("kind") == "TEMPORARY" and duration:
-                expires = (self._ctx.clock.now() + timedelta(minutes=duration)).isoformat()
+                expires = (decided + timedelta(minutes=duration)).isoformat()
             kind = result.get("kind")
             if result.get("renewed"):  # it may have been confirmed while the bank decided on the renewal
                 kind = (await self._ctx.city.get_freeze(self._ctx.run, result["freeze_id"]))["kind"]
-            start = {} if result.get("renewed") else {"active_from": self._ctx.clock.now().isoformat()}
+            start = {} if result.get("renewed") else {"active_from": decided.isoformat()}
             await db(
                 store.save_freeze, self._ctx.run.instance_id, result["freeze_id"], case_id=self._ctx.case_id,
                 bank_id=bank, account_id=body["account_id"], amount=body["amount"], kind=kind,
                 basis=body["basis"], status="ACTIVE", expires_at=expires,
-                renewed_at=self._ctx.clock.now().isoformat(), **start,
+                renewed_at=decided.isoformat(), **start,
             )  # fmt: skip
         await db(store.update_action, action.id, settled=True)
         verb = "renewed" if result.get("renewed") else "accepted"

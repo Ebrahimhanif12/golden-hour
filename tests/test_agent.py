@@ -142,6 +142,30 @@ def test_a_case_stays_open_while_a_confirmation_can_still_arrive(minutes_left, s
     assert freezer.may_still_confirm(loose) is waits
 
 
+def test_an_answer_heard_late_counts_from_the_banks_decision(monkeypatch):
+    saved, steps = [], []
+    monkeypatch.setattr(store, "save_freeze", lambda run, freeze_id, **values: saved.append(values))
+    monkeypatch.setattr(store, "update_action", lambda *a, **k: None)
+    action = SimpleNamespace(
+        id=1, ready_at=at(2), body={"account_id": "A", "amount": 5, "basis": "D"},
+        result={"status": "ACCEPTED", "freeze_id": "FZ", "kind": "TEMPORARY"},
+    )
+
+    async def scenario():
+        freezer = waiting_freezer(None)  # its clock stands at minute 15
+        freezer._ctx.run = SimpleNamespace(instance_id=1)
+
+        async def step(kind, *args, **kwargs):
+            steps.append(kind)
+
+        freezer._ctx.step = step
+        await asyncio.gather(freezer._settle(action, "B", 30), freezer._settle(action, "B", 30))
+
+    asyncio.run(scenario())
+    assert [(s["renewed_at"], s["active_from"], s["expires_at"]) for s in saved] == [(at(2), at(2), at(32))]
+    assert steps == ["FREEZE_ACCEPTED"]
+
+
 # ------------------------------------------------------------ closing
 
 

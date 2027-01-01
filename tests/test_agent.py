@@ -111,6 +111,17 @@ def test_money_is_followed_to_where_it_is_now():
     assert trail.arrivals("B") == ["T2"]
 
 
+def test_a_freeze_that_came_too_late_holds_nothing():
+    city = City([transfer("T1", 0, 9000, "VICTIM", "A"), transfer("T2", 9, 9000, "A", "CASH")], {"A": 700})
+    tracer = Tracer(city, None)
+
+    async def scenario():
+        return await tracer.trace([await tracer.transfer("T1")], {"VICTIM"}, set(), {"A": (9000, at(8))})
+
+    trail = asyncio.run(scenario())
+    assert trail.holdings == {"A": 0} and trail.cashed == 9000
+
+
 def test_an_honest_receiver_is_neither_followed_nor_held():
     trail = trace(CHAIN, {"A": 2500, "B": 20700, "C": 18000}, honest={"B"})
     assert trail.spent == {"B": 30000} and trail.cashed == 0

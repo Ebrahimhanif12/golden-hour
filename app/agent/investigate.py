@@ -43,7 +43,7 @@ class TheftCase:
         self.verdict: TheftVerdict | None = None
         self.freezer = Freezer(ctx, self.evidence, lambda: self.trail, lambda: self.callers)
         self._watched: dict[str, asyncio.Task] = {}
-        self._last_trail: list[dict[str, Any]] = []
+        self._last_trail: list[dict[str, Any]] = ctx.recall("trail") or []
 
     @property
     def honest(self) -> set[str]:
@@ -343,6 +343,7 @@ class TheftCase:
         if edges != self._last_trail:
             new = [e for e in edges if e not in self._last_trail]
             self._last_trail = edges
+            await self.ctx.remember("trail", edges)
             holdings = {a: amount for a, amount in self.trail.holdings.items() if amount}
             await self.ctx.update(banks=sorted(set(self.trail.banks.values()) - {CASH}))
             await self.ctx.step(
@@ -426,6 +427,7 @@ class TheftCase:
         for freeze in await self.freezer.freezes():
             if freeze.status in HOLDING:
                 left[freeze.account_id] = left.get(freeze.account_id, 0) + freeze.amount
+        left = {a: min(amount, self.trail.holdings.get(a, 0)) for a, amount in left.items()}
         rows = []
         for edge in self.trail.edges:
             frozen = min(edge.amount, left.get(edge.to_account, 0))
@@ -451,7 +453,10 @@ class TheftCase:
             )  # fmt: skip
             return
         stolen = sum(edge.amount for edge in self.trail.edges if edge.tx in verdict.stolen_transfer_ids)
-        freezes, secured, loose = [], 0, 0
+        await self._trace()
+        freezes: list[dict[str, Any]] = []
+        permanent: dict[str, int] = {}
+        temporary: dict[str, int] = {}
         for freeze in await self.freezer.freezes():
             shown = await self.ctx.city.get_freeze(self.ctx.run, freeze.freeze_id)
             await db(
@@ -459,10 +464,12 @@ class TheftCase:
             )
             freezes.append({k: shown[k] for k in ("freeze_id", "account_id", "amount", "kind", "basis", "status")})
             if shown["status"] in ("ACTIVE", "STARTING"):
-                if shown["kind"] == "PERMANENT":
-                    secured += shown["amount"]
-                else:
-                    loose += shown["amount"]
+                kind = permanent if shown["kind"] == "PERMANENT" else temporary
+                kind[shown["account_id"]] = kind.get(shown["account_id"], 0) + shown["amount"]
+        # A freeze saves only the stolen money that was still there when it began.
+        there = self.trail.holdings
+        secured = sum(min(amount, there.get(a, 0)) for a, amount in permanent.items())
+        loose = sum(min(amount, there.get(a, 0) - permanent.get(a, 0)) for a, amount in temporary.items())
         outcome = "RECOVERED" if secured >= stolen else "PARTIAL" if secured else "LOST"
         doubts = [verdict.uncertainty, *(f"{a}: {why}" for a, why in self.freezer.given_up.items())]
         if loose:

@@ -104,6 +104,8 @@ class Tracer:
         if account["view"] == "FULL":
             net = sum(t["amount"] if t["dir"] == "IN" else -t["amount"] for t in history)
             own_money = account["balance"] - net
+            if frozen and account["balance"] < frozen[0]:
+                frozen = None  # the money slipped out just before the freeze, whatever its status says
 
         edges: list[Edge] = []
         for ref, amount in allocate(history, stolen_in, own_money, frozen):

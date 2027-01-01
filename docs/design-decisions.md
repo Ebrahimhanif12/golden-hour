@@ -26,8 +26,9 @@ answer we ask `LIST_REQUESTS`, and repeat with the same key only if the bank doe
 **Real example, run R-48:** we asked Old Harbour Bank to freeze 50,000 Tk on OH-8056 and got a 504. The bank had received
 the request. We found it with `LIST_REQUESTS`, sent no second one, and recorded freeze FZ-3 about 70 seconds later. The
 case closed as RECOVERED.
-**Trade-off:** we learn the answer a little later than from an event. One gap is left: a bank that registers a request only
-after we looked, and also ignores the key, could get it twice.
+**Trade-off:** we learn the answer a little later than from an event. Two rare gaps are left. A bank that registers a request
+only after we looked, and also ignores the key, could get it twice. And if two equal requests for one account lose their
+answers at the same listed time, we can record one freeze twice and miss the other.
 
 ### 5. Code does the money, the LLM does the language
 **Why:** the LLM reads Bangla, Banglish and English, judges whether the facts look like theft, and writes the messages.

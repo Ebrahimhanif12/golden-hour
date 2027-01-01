@@ -6,11 +6,13 @@ from typing import Any
 _D = "[0-9০-৯]"
 # Bangladeshi mobile numbers, in Latin or Bangla digits, with or without +88, spaces and dashes.
 _PHONE = re.compile(rf"(?<![\w-])(?:\+?[8৮][8৮][\s-]?)?[0০][1১][\s-]?(?:{_D}[\s-]?){{8}}{_D}(?!{_D})")
+# The city writes phones partly hidden, as 01XXX-110234. They still identify a person.
+_CITY_PHONE = re.compile(r"(?<![\w-])01[0-9Xx]{3}[\s-]?\d{6}(?!\d)")
 _SECRET_FIELDS = {"token", "code"}
 
 
 def mask_phones(text: str) -> str:
-    return _PHONE.sub("[phone hidden]", text)
+    return _CITY_PHONE.sub("[phone hidden]", _PHONE.sub("[phone hidden]", text))
 
 
 def scrub(value: Any) -> Any:

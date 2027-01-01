@@ -4,6 +4,7 @@ import logging
 import random
 import time
 from collections import defaultdict, deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -71,6 +72,22 @@ class RateLimiter:
             self._sent.append(time.monotonic())
 
 
+class _RecentLookups:
+    """Shares a lookup for a moment, so that several checks of one account cost one request."""
+
+    SECONDS = 1.0
+
+    def __init__(self) -> None:
+        self._found: dict[tuple, tuple[float, asyncio.Task]] = {}
+
+    async def get(self, key: tuple, look_up: Callable[[], Awaitable[Any]]) -> Any:
+        now = time.monotonic()
+        if key not in self._found or now - self._found[key][0] > self.SECONDS:
+            self._found = {k: v for k, v in self._found.items() if now - v[0] <= self.SECONDS}
+            self._found[key] = (now, asyncio.ensure_future(look_up()))
+        return await asyncio.shield(self._found[key][1])
+
+
 class CityClient:
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None):
         self._http = httpx.AsyncClient(
@@ -79,6 +96,7 @@ class CityClient:
             timeout=REQUEST_TIMEOUT_SECONDS,
             transport=transport,
         )
+        self._recent = _RecentLookups()
         # One limiter for each run, and one (None) for documents outside a run.
         self._limiters: dict[str | None, RateLimiter] = defaultdict(
             lambda: RateLimiter(settings.city_requests_per_second)
@@ -123,13 +141,14 @@ class CityClient:
         return await self._json("GET", f"/transfers/{transfer_id}", run)
 
     async def get_account(self, run: RunRef, account_id: str) -> dict[str, Any]:
-        return await self._json("GET", f"/accounts/{account_id}", run)
+        key = (run.instance_id, "account", account_id)
+        return await self._recent.get(key, lambda: self._json("GET", f"/accounts/{account_id}", run))
 
-    async def get_account_transfers(
-        self, run: RunRef, account_id: str, since: str | None = None, until: str | None = None
-    ) -> list[dict[str, Any]]:
-        params = {k: v for k, v in {"from": since, "to": until}.items() if v}
-        return (await self._json("GET", f"/accounts/{account_id}/transfers", run, params=params))["transfers"]
+    async def get_account_transfers(self, run: RunRef, account_id: str) -> list[dict[str, Any]]:
+        """The newest 200 transfers, newest first. That is months of an ordinary account."""
+        path = f"/accounts/{account_id}/transfers"
+        key = (run.instance_id, "transfers", account_id)
+        return (await self._recent.get(key, lambda: self._json("GET", path, run, log_body=False)))["transfers"]
 
     async def get_action(self, run: RunRef, action_id: str) -> dict[str, Any]:
         return await self._json("GET", f"/actions/{action_id}", run)

@@ -2,7 +2,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import BANKS, settings
@@ -42,7 +42,20 @@ def init_db() -> None:
     from app import models  # registers the tables
 
     Base.metadata.create_all(engine)
+    _add_missing_columns()
     with session_scope() as session:
         for bank_id, name in BANKS.items():
             if session.get(models.Bank, bank_id) is None:
                 session.add(models.Bank(id=bank_id, name=name))
+
+
+def _add_missing_columns() -> None:
+    """A small migration: a column that is new in models.py is added, empty, to an existing table."""
+    inspector = inspect(engine)
+    with engine.begin() as connection:
+        for table in Base.metadata.sorted_tables:
+            existing = {column["name"] for column in inspector.get_columns(table.name)}
+            for column in table.columns:
+                if column.name not in existing:
+                    kind = column.type.compile(engine.dialect)
+                    connection.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {kind}"))

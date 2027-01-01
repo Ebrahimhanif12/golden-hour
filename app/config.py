@@ -39,8 +39,8 @@ class Settings(BaseSettings):
     admin_email: str = ""
     admin_password: str = ""
 
-    # The city allows 10 requests a second per run. One below leaves room for network jitter.
-    city_requests_per_second: int = 9
+    # The city allows 10 requests a second per run. A little below leaves room for network jitter.
+    city_requests_per_second: int = 8
     ingest_on_startup: bool = True
 
     @field_validator("city_url")

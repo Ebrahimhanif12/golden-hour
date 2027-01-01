@@ -10,6 +10,7 @@ import io
 import json
 import logging
 import sys
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -34,6 +35,7 @@ PARALLEL_EXTRACTIONS = 12
 TEXT_PENDING = "PENDING"  # a scan that no model has read yet
 
 AnyDocument = Document | RunDocument
+_reading: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)  # one reader for each text
 
 
 # ---------------------------------------------------------------- reading PDFs
@@ -174,6 +176,13 @@ async def ensure_policy(
     document: AnyDocument, document_id: str, llm: Llm, run_instance_id: int | None = None
 ) -> PolicyExtraction:
     """The record of a document, from the cache if the same text was read before."""
+    async with _reading[document.content_hash]:
+        return await _read_policy(document, document_id, llm, run_instance_id)
+
+
+async def _read_policy(
+    document: AnyDocument, document_id: str, llm: Llm, run_instance_id: int | None
+) -> PolicyExtraction:
     cached = await asyncio.to_thread(_cached_policy, document.content_hash)
     if cached is not None:
         return cached
@@ -270,6 +279,7 @@ class InForce:
     text: str
     policy: PolicyExtraction | None  # None: not read yet
     warnings: list[str]
+    from_rule_change: bool
 
 
 def documents_in_force(on: date, run_instance_id: int | None = None) -> list[InForce]:
@@ -320,6 +330,7 @@ def documents_in_force(on: date, run_instance_id: int | None = None) -> list[InF
             text=d.text,
             policy=policies.get(i),
             warnings=records[d.content_hash].warnings if d.content_hash in records else [],
+            from_rule_change=isinstance(d, RunDocument),
         )
         for i, d in current.items()
     ]

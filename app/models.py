@@ -142,6 +142,10 @@ class Case(Base):
     report_to_bank: Mapped[str | None] = mapped_column(Text)
     evidence: Mapped[list[str]] = mapped_column(JSON, default=list)
     state: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # the agent's memory, for restarts
+    confidence: Mapped[float | None] = mapped_column(Float)
+    language: Mapped[str | None] = mapped_column(String(20))
+    money_trail: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, default=list)
+    linked_case_ids: Mapped[list[int] | None] = mapped_column(JSON, default=list)  # same criminal account
     opened_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -185,9 +189,64 @@ class Message(Base):
     transfer_ref: Mapped[str | None] = mapped_column(String(60))
     attachments: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     intent: Mapped[str | None] = mapped_column(String(30))
+    triage: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    file_text: Mapped[str | None] = mapped_column(Text)
+    handled: Mapped[bool | None] = mapped_column(Boolean, default=False)  # answered, or in a case
     reply: Mapped[str | None] = mapped_column(Text)
     city_at: Mapped[str | None] = mapped_column(String(40))
     received_at: Mapped[datetime] = _created()
+
+
+class Action(Base):
+    """An action sent to the city. Saved before it is sent, so a crash can't lose or repeat it."""
+
+    __tablename__ = "actions"
+    __table_args__ = (UniqueConstraint("run_instance_id", "idempotency_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_instance_id: Mapped[int] = mapped_column(ForeignKey("run_instances.id"), index=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("cases.id"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    type: Mapped[str] = mapped_column(String(30))
+    body: Mapped[dict[str, Any]] = mapped_column(JSON)
+    action_id: Mapped[str | None] = mapped_column(String(40), index=True)  # None: not known to have started
+    ready_at: Mapped[str | None] = mapped_column(String(40))
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    settled: Mapped[bool] = mapped_column(Boolean, default=False)  # the agent has acted on the result
+    created_at: Mapped[datetime] = _created()
+
+
+class Statement(Base):
+    """What a caller said or sent when asked. A claim, not a fact."""
+
+    __tablename__ = "statements"
+    __table_args__ = (UniqueConstraint("run_instance_id", "message_id", "info"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_instance_id: Mapped[int] = mapped_column(ForeignKey("run_instances.id"), index=True)
+    message_id: Mapped[str] = mapped_column(String(40))
+    info: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(20))  # AVAILABLE LATER NONE
+    evidence_id: Mapped[str | None] = mapped_column(String(40))
+    text: Mapped[str] = mapped_column(Text, default="")
+    attachments: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    file_text: Mapped[str | None] = mapped_column(Text)
+
+
+class Correction(Base):
+    """An officer says that a decision was wrong, and why. Later similar cases are shown it."""
+
+    __tablename__ = "corrections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("cases.id"), index=True)
+    bank_id: Mapped[str | None] = mapped_column(ForeignKey("banks.id"))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    case_kind: Mapped[str] = mapped_column(String(30))
+    situation: Mapped[str] = mapped_column(Text)  # what the case was about
+    decision: Mapped[str] = mapped_column(Text)  # what the system decided
+    correction: Mapped[str] = mapped_column(Text)  # what the officer says instead, and why
+    created_at: Mapped[datetime] = _created()
 
 
 class Freeze(Base):

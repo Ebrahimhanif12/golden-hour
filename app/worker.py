@@ -11,6 +11,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.agent.dispatcher import Agent
 from app.city_client import CityClient, CityError, CityUnavailable, RunRef
 from app.config import settings
 from app.db import session_scope
@@ -33,6 +34,7 @@ class Workers:
     def __init__(self, city: CityClient, llm: Llm):
         self.city = city
         self.llm = llm
+        self.agent = Agent(city, llm)
         self._signals: dict[int, asyncio.Queue[None]] = {}
         self._tasks: set[asyncio.Task] = set()
 
@@ -55,6 +57,7 @@ class Workers:
             log.error("a background task failed", exc_info=task.exception())
 
     async def stop(self) -> None:
+        await self.agent.stop()
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()
@@ -132,6 +135,7 @@ class Workers:
         run = await asyncio.to_thread(_run_ref, instance_id)
         for event in await asyncio.to_thread(_handled_rule_changes, instance_id):
             self.spawn(read_rule_change(event, run, self.city, self.llm))
+        await self.agent.resume(run)
         self.wake(instance_id)
 
     async def catch_up(self, instance_id: int) -> None:
@@ -208,9 +212,11 @@ async def on_message(ctx: Context) -> None:
         bank_id=ctx.event["bank"],
         result={k: ctx.event[k] for k in ("text", "transfer_ref", "attachments")},
     )
+    ctx.workers.agent.on_message(ctx.run, ctx.event["id"])
 
 
 async def on_action_result(ctx: Context) -> None:
+    ctx.workers.agent.on_action_result(ctx.run, ctx.event["action_id"], ctx.event["result"])
     await ctx.step("ACTION_RESULT", f"Result of {ctx.event['action_id']}", result=ctx.event["result"])
 
 
@@ -222,9 +228,11 @@ async def on_caller_update(ctx: Context) -> None:
         result={"text": event["text"], "attachments": event["attachments"]},
         evidence=[event["evidence_id"]],
     )
+    ctx.workers.agent.on_caller_update(ctx.run, event)
 
 
 async def on_transfer_seen(ctx: Context) -> None:
+    ctx.workers.agent.on_change(ctx.run)
     await ctx.step(
         "TRANSFER_SEEN",
         f"{ctx.event['transfer']['dir']} {ctx.event['transfer']['amount']} Tk on {ctx.event['account_id']}",
@@ -240,6 +248,7 @@ async def on_freeze_lapsed(ctx: Context) -> None:
         f"{ctx.event['freeze_id']} on {ctx.event['account_id']} ended: {ctx.event['amount']} Tk is free again",
         ok=False,
     )
+    ctx.workers.agent.on_change(ctx.run)
 
 
 async def on_rule_change(ctx: Context) -> None:
@@ -255,6 +264,7 @@ async def on_rule_change(ctx: Context) -> None:
         documents=[event["withdrawn"], event["document"]["id"]],
         result={"freezes_under_review": event["freezes_under_review"]},
     )
+    ctx.workers.agent.on_change(ctx.run)
 
 
 async def on_run_ended(ctx: Context) -> None:

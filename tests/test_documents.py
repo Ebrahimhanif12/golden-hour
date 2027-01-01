@@ -79,7 +79,7 @@ def test_the_reading_of_a_rule_is_checked_against_the_text():
     assert find_problems(policy, "up to 7,000 Tk") == ["approval_above=70000 is not in the text"]
 
 
-@pytest.mark.parametrize("phone", ["01712345678", "+8801712345678", "01712-345678", "017 1234 5678", "০১৭১২৩৪৫৬৭৮"])
+@pytest.mark.parametrize("phone", ["01712345678", "+8801712345678", "01712-345678", "017 1234 5678", "০১৭১২৩৪৫৬৭৮", "01XXX-130417"])
 def test_phones_are_masked(phone):
     assert mask_phones(f"call {phone}, now") == "call [phone hidden], now"
 

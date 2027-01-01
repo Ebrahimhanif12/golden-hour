@@ -7,7 +7,7 @@ from functools import partial
 from typing import Any
 
 from app.agent import store
-from app.agent.clock import parse
+from app.agent.clock import LAST_CALL_CONFIRMING_SECONDS, parse
 from app.agent.context import CaseContext
 from app.agent.evidence import Evidence
 from app.agent.rules import Learned, Path, confirm_needs, paths_to_freeze, split
@@ -68,7 +68,7 @@ class Freezer:
     def may_still_confirm(self, loose: bool) -> bool:
         """A confirmation is under way, or there is time for one. A closed case would lose it."""
         if self._confirms_sent:
-            return not self._ctx.clock.last_call()
+            return not self._ctx.clock.last_call(seconds=LAST_CALL_CONFIRMING_SECONDS)
         return loose and not self._ctx.clock.last_call(CONFIRM_MINUTES)
 
     async def uncovered(self) -> dict[str, int]:

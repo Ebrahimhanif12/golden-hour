@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 LAST_MINUTES = 4
 CLOSING_SECONDS = 20
 LAST_CALL_SECONDS = 15  # closing a case takes this long: two texts and one request
+# With a confirmation under way the right outcome is worth more than the nicer text, and a plain text is always ready.
+LAST_CALL_CONFIRMING_SECONDS = 8
 
 
 def parse(at: str) -> datetime:
@@ -41,9 +43,9 @@ class CityClock:
         """
         return self.minutes_left() <= max(LAST_MINUTES, CLOSING_SECONDS / self.seconds_per_minute)
 
-    def last_call(self, before: float = 0) -> bool:
+    def last_call(self, before: float = 0, seconds: float = LAST_CALL_SECONDS) -> bool:
         """Nothing is worth waiting for any more, if it still needs `before` city minutes."""
-        return self.minutes_left() <= before + LAST_CALL_SECONDS / self.seconds_per_minute
+        return self.minutes_left() <= before + seconds / self.seconds_per_minute
 
     async def sleep(self, minutes: float) -> None:
         await asyncio.sleep(self.real_seconds(minutes))

@@ -133,7 +133,7 @@ def test_a_report_that_comes_during_a_renewal_confirms_at_once(monkeypatch):
 
 @pytest.mark.parametrize(
     "minutes_left, sent, loose, waits",
-    [(3.5, 1, True, True), (1.5, 1, True, False), (3.5, 0, True, False), (8, 0, True, True), (8, 0, False, False)],
+    [(3.5, 1, True, True), (1.5, 1, True, True), (0.8, 1, True, False), (3.5, 0, True, False), (8, 0, True, True), (8, 0, False, False)],
 )
 def test_a_case_stays_open_while_a_confirmation_can_still_arrive(minutes_left, sent, loose, waits):
     clock = CityClock(START, START + timedelta(minutes=65), 9, time.time() - (65 - minutes_left) * 9)
